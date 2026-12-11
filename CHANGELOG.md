@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.3.0] - Unreleased
+
+### Fixed
+- `int` parameters no longer truncate numeric input. `ScalarCaster`, `DtoCaster` (scalar fallback without a registry) and `CollectionCaster` (`array<int>` items) cast with `(int)`, so `"1.5"` became `1`, `2.5` became `2`, `"1e3"` became `1000` and `"9223372036854775808"` became `PHP_INT_MAX`, all before validation ran. Numeric values that are not exact integers now throw a `CastException`, which `RequestDtoMapper` reports as a `MappingException` (HTTP 400 with the Mezzio default error handler).
+
+### Added
+- `ScalarCaster::castToInt()`: the shared int conversion rule. It converts an `int` as-is, a finite whole `float` within the int range (`2.0` -> `2`), and a string made of optional surrounding whitespace, an optional `+` or `-` sign and decimal digits within the int range (leading zeros allowed: `"007"` -> `7`). Non-numeric values (`"abc"`, `true`, arrays) are returned unconverted for the constructor type check, as before; `null` still becomes `0` for a non-nullable `int`.
+
+### Changed
+- Requests that send a fractional, decimal-notation (`"2.0"`), exponent (`"1e3"`) or out-of-range value to an `int` parameter now fail mapping instead of succeeding with a cut-off value. See UPGRADE.md.
+
 ## [2.2.1] - 2026-10-22
 
 ### Fixed

@@ -1,5 +1,26 @@
 # Upgrade Guide
 
+## Upgrading from v2.2.x to v2.3.0
+
+### `int` parameters reject values that are not exact integers
+
+Before v2.3.0 every numeric value for an `int` DTO parameter was cast with `(int)`, which cut off fractions, exponents and overflow silently before validation ran. From v2.3.0 such values fail mapping with a `MappingException` (its previous exception is a `CastException`); the Mezzio default error handler answers HTTP 400.
+
+| Input for an `int` parameter | v2.2.x | v2.3.0 |
+|---|---|---|
+| `"42"`, `"+42"`, `"007"`, `" 42 "` | `42` / `42` / `7` / `42` | unchanged |
+| `42`, `2.0` (JSON float) | `42` / `2` | unchanged |
+| `"1.5"`, `2.5` | `1` / `2` | `MappingException` |
+| `"2.0"` (decimal notation in a string) | `2` | `MappingException` |
+| `"1e3"` | `1000` | `MappingException` |
+| `"9223372036854775808"` (beyond `PHP_INT_MAX`) | `PHP_INT_MAX` | `MappingException` |
+| `INF`, `NAN`, floats beyond the int range | platform-dependent int | `MappingException` |
+| `"abc"`, `true`, arrays, `null` | unchanged | unchanged |
+
+The same rule applies to items of `array<int>` collections and to nested DTOs.
+
+**What to do:** nothing, if your clients send integers for `int` fields. If a field must accept fractional input, declare it as `float` (or `string`) and round explicitly in your own code.
+
 ## Upgrading from v1.x to v2.0
 
 Version 2.0 introduces a **breaking change** that simplifies handler signatures and enables true type safety.

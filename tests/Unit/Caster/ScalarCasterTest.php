@@ -4,7 +4,9 @@ declare(strict_types=1);
 
 namespace MethorZ\Dto\Tests\Unit\Caster;
 
+use MethorZ\Dto\Caster\CastException;
 use MethorZ\Dto\Caster\ScalarCaster;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use ReflectionParameter;
 
@@ -66,6 +68,88 @@ final class ScalarCasterTest extends TestCase
         $param = $this->createParameter('int');
         $result = $this->caster->cast('456', $param);
         $this->assertSame(456, $result);
+    }
+
+    /**
+     * @return iterable<string, array{mixed, int}>
+     */
+    public static function exactIntegerProvider(): iterable
+    {
+        yield 'int' => [42, 42];
+        yield 'digit string' => ['456', 456];
+        yield 'negative string' => ['-3', -3];
+        yield 'explicit plus sign' => ['+4', 4];
+        yield 'leading zeros' => ['007', 7];
+        yield 'surrounding whitespace' => [" 4 \n", 4];
+        yield 'negative zero string' => ['-0', 0];
+        yield 'max int string' => ['9223372036854775807', PHP_INT_MAX];
+        yield 'min int string' => ['-9223372036854775808', PHP_INT_MIN];
+        yield 'whole float' => [2.0, 2];
+        yield 'negative whole float' => [-5.0, -5];
+        yield 'negative zero float' => [-0.0, 0];
+    }
+
+    /**
+     * @throws CastException
+     */
+    #[DataProvider('exactIntegerProvider')]
+    public function testCastsExactIntegerValuesToInt(mixed $value, int $expected): void
+    {
+        $param = $this->createParameter('int');
+        $this->assertSame($expected, $this->caster->cast($value, $param));
+        $this->assertSame($expected, ScalarCaster::castToInt($value));
+    }
+
+    /**
+     * @return iterable<string, array{mixed}>
+     */
+    public static function inexactNumericProvider(): iterable
+    {
+        yield 'fractional string' => ['1.5'];
+        yield 'negative fractional string' => ['-0.5'];
+        yield 'whole decimal string' => ['2.0'];
+        yield 'leading dot string' => ['.5'];
+        yield 'exponent string' => ['1e3'];
+        yield 'overflow string' => ['9223372036854775808'];
+        yield 'underflow string' => ['-9223372036854775809'];
+        yield 'fractional float' => [2.5];
+        yield 'float beyond int range' => [1.0e19];
+        yield 'float at 2^63' => [(float) PHP_INT_MAX];
+        yield 'infinity' => [INF];
+        yield 'not a number' => [NAN];
+    }
+
+    /**
+     * @throws CastException
+     */
+    #[DataProvider('inexactNumericProvider')]
+    public function testRejectsNumericValuesThatAreNotExactIntegers(mixed $value): void
+    {
+        $param = $this->createParameter('int');
+
+        $this->expectException(CastException::class);
+        $this->caster->cast($value, $param);
+    }
+
+    /**
+     * @return iterable<string, array{mixed}>
+     */
+    public static function nonNumericProvider(): iterable
+    {
+        yield 'non-numeric string' => ['abc'];
+        yield 'empty string' => [''];
+        yield 'bool' => [true];
+        yield 'array' => [['1']];
+    }
+
+    /**
+     * @throws CastException
+     */
+    #[DataProvider('nonNumericProvider')]
+    public function testLeavesNonNumericValuesUnconvertedForTheTypeCheck(mixed $value): void
+    {
+        $param = $this->createParameter('int');
+        $this->assertSame($value, $this->caster->cast($value, $param));
     }
 
     public function testCastsToFloat(): void

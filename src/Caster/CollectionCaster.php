@@ -322,6 +322,8 @@ final readonly class CollectionCaster implements CasterInterface
 
     /**
      * Cast value to scalar type
+     *
+     * @throws CastException
      */
     private function castScalar(mixed $value, string $typeName): mixed
     {
@@ -343,11 +345,13 @@ final readonly class CollectionCaster implements CasterInterface
     }
 
     /**
-     * Cast value to int if possible
+     * Cast value to int if it represents an integer exactly
+     *
+     * @throws CastException
      */
     private function toInt(mixed $value): mixed
     {
-        return is_numeric($value) || $value === null ? (int) $value : $value;
+        return ScalarCaster::castToInt($value);
     }
 
     /**
