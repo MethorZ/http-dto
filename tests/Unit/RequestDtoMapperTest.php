@@ -8,6 +8,7 @@ use MethorZ\Dto\Caster\CastException;
 use MethorZ\Dto\Exception\MappingException;
 use MethorZ\Dto\Exception\ValidationException;
 use MethorZ\Dto\RequestDtoMapper;
+use MethorZ\Dto\Tests\Fixtures\CastTargetsDto;
 use MethorZ\Dto\Tests\Fixtures\IntFieldsDto;
 use MethorZ\Dto\Tests\Fixtures\SimpleRequestDto;
 use MethorZ\Dto\Tests\Fixtures\TestDtoWithId;
@@ -234,5 +235,104 @@ final class RequestDtoMapperTest extends TestCase
         $this->assertNull($dto->nullableCount);
         $this->assertNull($dto->unionNullableCount);
         $this->assertSame(10, $dto->limit);
+    }
+
+    /**
+     * @return iterable<string, array{array<string, mixed>, string}>
+     */
+    public static function castFailureProvider(): iterable
+    {
+        yield 'int' => [['amount' => 'abc'], '$amount'];
+        yield 'fractional int' => [['amount' => '1.5'], '$amount'];
+        yield 'DateTimeImmutable' => [['occurredAt' => 'not a date'], '$occurredAt'];
+        yield 'UuidInterface' => [['id' => 'not-a-uuid'], '$id'];
+        yield 'enum' => [['status' => 'bogus'], '$status'];
+        yield 'nested DTO' => [['box' => ['size' => 'abc']], '$box.size'];
+        yield 'nested DTO in a collection' => [
+            ['items' => [['size' => 1], ['size' => 2], ['size' => 'abc']]],
+            '$items[2].size',
+        ];
+        yield 'int collection item' => [['counts' => [1, 'abc']], '$counts[1]'];
+    }
+
+    /**
+     * @param array<string, mixed> $body
+     * @throws ValidationException
+     * @throws \PHPUnit\Event\NoPreviousThrowableException
+     */
+    #[DataProvider('castFailureProvider')]
+    public function testCastFailureNamesTheParameter(array $body, string $parameterPath): void
+    {
+        try {
+            $this->mapper->map(CastTargetsDto::class, $this->createBodyRequest($body));
+            $this->fail('Expected MappingException');
+        } catch (MappingException $e) {
+            $this->assertStringContainsString(
+                sprintf('Cannot cast parameter "%s": ', $parameterPath),
+                $e->getMessage(),
+            );
+            $this->assertInstanceOf(CastException::class, $e->getPrevious());
+        }
+    }
+
+    /**
+     * @throws ValidationException
+     * @throws \PHPUnit\Event\NoPreviousThrowableException
+     */
+    public function testCastFailureKeepsTheReasonAndTheOriginalException(): void
+    {
+        try {
+            $this->mapper->map(CastTargetsDto::class, $this->createBodyRequest(['amount' => 'abc']));
+            $this->fail('Expected MappingException');
+        } catch (MappingException $e) {
+            $this->assertSame(
+                sprintf(
+                    'Failed to instantiate DTO "%s": Cannot cast parameter "$amount": '
+                    . 'Cannot cast value of type "string" to "int": Value is not an integer',
+                    CastTargetsDto::class,
+                ),
+                $e->getMessage(),
+            );
+
+            $parameterException = $e->getPrevious();
+            $this->assertInstanceOf(CastException::class, $parameterException);
+            $original = $parameterException->getPrevious();
+            $this->assertInstanceOf(CastException::class, $original);
+            $this->assertSame(
+                'Cannot cast value of type "string" to "int": Value is not an integer',
+                $original->getMessage(),
+            );
+        }
+    }
+
+    /**
+     * A float parameter keeps the v2 cast: a non-numeric string reaches the
+     * constructor, whose TypeError already names the parameter.
+     *
+     * @throws ValidationException
+     * @throws \PHPUnit\Event\NoPreviousThrowableException
+     */
+    public function testFloatFailureNamesTheParameter(): void
+    {
+        try {
+            $this->mapper->map(CastTargetsDto::class, $this->createBodyRequest(['price' => 'abc']));
+            $this->fail('Expected MappingException');
+        } catch (MappingException $e) {
+            $this->assertStringContainsString('$price', $e->getMessage());
+        }
+    }
+
+    /**
+     * @param array<string, mixed> $body
+     * @throws \PHPUnit\Event\NoPreviousThrowableException
+     */
+    private function createBodyRequest(array $body): ServerRequestInterface
+    {
+        $request = $this->createStub(ServerRequestInterface::class);
+        $request->method('getParsedBody')->willReturn($body);
+        $request->method('getAttributes')->willReturn([]);
+        $request->method('getQueryParams')->willReturn([]);
+
+        return $request;
     }
 }

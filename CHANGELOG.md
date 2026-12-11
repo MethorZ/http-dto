@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.0.1] - Unreleased
+
+### Fixed
+- A cast failure names the parameter again. Since 3.0.0 the `int` cast fails in the caster before the constructor runs, so the `MappingException` message had lost the parameter name that the constructor `TypeError` used to carry. A `CastException` from any caster is now rethrown naming the parameter, with the caster's exception as previous: `Failed to instantiate DTO "App\Dto\X": Cannot cast parameter "$taxWithheldFromYear": Cannot cast value of type "string" to "int": Value is not an integer`. Nested DTOs and collection items give the full path, e.g. `"$address.zip"` or `"$items[2].size"`. The exception types are unchanged: `RequestDtoMapper` still throws a `MappingException` (HTTP 400 with the Mezzio default error handler) whose previous exception is a `CastException`. The new `CastException::forParameter()` factory that does this is marked `@internal`.
+
 ## [3.0.0] - Unreleased
 
 This is a major release because requests that v2 accepted now fail mapping: `int` parameters accept only values that are exact integers. See UPGRADE.md.

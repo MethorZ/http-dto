@@ -134,7 +134,11 @@ final readonly class DtoCaster implements CasterInterface
             }
 
             // Recursively cast nested parameters
-            $args[] = $this->castParameter($data[$paramName], $param);
+            try {
+                $args[] = $this->castParameter($data[$paramName], $param);
+            } catch (CastException $e) {
+                throw CastException::forParameter($paramName, $e);
+            }
         }
 
         return $reflection->newInstanceArgs($args);

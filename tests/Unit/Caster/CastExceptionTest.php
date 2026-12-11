@@ -31,4 +31,55 @@ final class CastExceptionTest extends TestCase
 
         $this->assertSame($previous, $exception->getPrevious());
     }
+
+    public function testForParameterNamesTheParameterAndKeepsTheReason(): void
+    {
+        $original = CastException::invalidValue('int', 'abc', 'Value is not an integer');
+
+        $exception = CastException::forParameter('amount', $original);
+
+        $this->assertSame(
+            'Cannot cast parameter "$amount": Cannot cast value of type "string" to "int": Value is not an integer',
+            $exception->getMessage(),
+        );
+        $this->assertSame($original, $exception->getPrevious());
+    }
+
+    public function testForParameterJoinsNestedNamesAndCollectionKeys(): void
+    {
+        $original = CastException::invalidValue('int', 'abc', 'Value is not an integer');
+
+        $exception = CastException::forParameter(
+            'items',
+            CastException::forParameter('[2]', CastException::forParameter('size', $original)),
+        );
+
+        $this->assertSame(
+            'Cannot cast parameter "$items[2].size": '
+            . 'Cannot cast value of type "string" to "int": Value is not an integer',
+            $exception->getMessage(),
+        );
+    }
+
+    public function testCastFailedKeepsTheParameterNamedByThePreviousException(): void
+    {
+        $named = CastException::forParameter(
+            'size',
+            CastException::invalidValue('int', 'abc', 'Value is not an integer'),
+        );
+
+        $exception = CastException::forParameter('box', CastException::castFailed('SizedItemDto', [], $named));
+
+        $this->assertSame(
+            'Cannot cast parameter "$box.size": Cannot cast value of type "string" to "int": Value is not an integer',
+            $exception->getMessage(),
+        );
+    }
+
+    public function testCastFailedWithoutANamedPreviousExceptionIsUnchanged(): void
+    {
+        $exception = CastException::castFailed('DateTimeImmutable', 'x', new \Exception('bad date'));
+
+        $this->assertSame('Failed to cast value of type "string" to "DateTimeImmutable"', $exception->getMessage());
+    }
 }

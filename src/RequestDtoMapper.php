@@ -6,6 +6,7 @@ namespace MethorZ\Dto;
 
 use MethorZ\Dto\Cache\ReflectionCache;
 use MethorZ\Dto\Caster\CasterRegistry;
+use MethorZ\Dto\Caster\CastException;
 use MethorZ\Dto\Caster\CollectionCaster;
 use MethorZ\Dto\Caster\DateTimeCaster;
 use MethorZ\Dto\Caster\DtoCaster;
@@ -241,7 +242,11 @@ final readonly class RequestDtoMapper implements RequestDtoMapperInterface
     /**
      * Cast request value to match parameter type using caster registry
      *
-     * @throws \MethorZ\Dto\Caster\CastException
+     * A cast failure is rethrown naming the parameter ("$name", or a path such
+     * as "$items[2].size" for nested DTOs and collections), with the caster's
+     * exception as previous.
+     *
+     * @throws CastException
      */
     private function castParameterValue(mixed $value, ReflectionParameter $parameter): mixed
     {
@@ -254,6 +259,10 @@ final readonly class RequestDtoMapper implements RequestDtoMapperInterface
         }
 
         // Cast using resolved caster
-        return $caster->cast($value, $parameter);
+        try {
+            return $caster->cast($value, $parameter);
+        } catch (CastException $e) {
+            throw CastException::forParameter($parameter->getName(), $e);
+        }
     }
 }

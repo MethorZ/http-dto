@@ -60,15 +60,20 @@ final readonly class CollectionCaster implements CasterInterface
             return $value;
         }
 
-        // Cast each item in the collection
-        try {
-            return array_map(
-                fn (mixed $item): mixed => $this->castItem($item, $itemType),
-                $value,
-            );
-        } catch (Throwable $e) {
-            throw CastException::castFailed("array<{$itemType}>", $value, $e);
+        // Cast each item in the collection, keeping the keys
+        $items = [];
+
+        foreach ($value as $key => $item) {
+            try {
+                $items[$key] = $this->castItem($item, $itemType);
+            } catch (CastException $e) {
+                throw CastException::forParameter(sprintf('[%s]', $key), $e);
+            } catch (Throwable $e) {
+                throw CastException::castFailed("array<{$itemType}>", $value, $e);
+            }
         }
+
+        return $items;
     }
 
     public function supports(ReflectionParameter $parameter): bool
@@ -231,7 +236,11 @@ final readonly class CollectionCaster implements CasterInterface
                 );
             }
 
-            $args[] = $this->castParameterValue($data[$paramName], $param);
+            try {
+                $args[] = $this->castParameterValue($data[$paramName], $param);
+            } catch (CastException $e) {
+                throw CastException::forParameter($paramName, $e);
+            }
         }
 
         return $reflection->newInstanceArgs($args);
