@@ -4,12 +4,15 @@ declare(strict_types=1);
 
 namespace MethorZ\Dto\Tests\Unit;
 
+use MethorZ\Dto\Caster\CastException;
 use MethorZ\Dto\Exception\MappingException;
 use MethorZ\Dto\Exception\ValidationException;
 use MethorZ\Dto\RequestDtoMapper;
+use MethorZ\Dto\Tests\Fixtures\IntFieldsDto;
 use MethorZ\Dto\Tests\Fixtures\SimpleRequestDto;
 use MethorZ\Dto\Tests\Fixtures\TestDtoWithId;
 use MethorZ\Dto\Validator\SymfonyValidatorAdapter;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use Psr\Http\Message\ServerRequestInterface;
 use Symfony\Component\Validator\Validation;
@@ -174,5 +177,62 @@ final class RequestDtoMapperTest extends TestCase
 
         $this->expectException(MappingException::class);
         $this->mapper->map(SimpleRequestDto::class, $request);
+    }
+
+    /**
+     * @return iterable<string, array{array<string, mixed>}>
+     */
+    public static function rejectedIntBodyProvider(): iterable
+    {
+        yield 'null for required int' => [['count' => null]];
+        yield 'null for defaulted int' => [['count' => 1, 'limit' => null]];
+        yield 'true for int' => [['count' => true]];
+        yield 'false for int' => [['count' => false]];
+        yield 'true for nullable int' => [['count' => 1, 'nullableCount' => true]];
+        yield 'false for union nullable int' => [['count' => 1, 'unionNullableCount' => false]];
+    }
+
+    /**
+     * @param array<string, mixed> $body
+     * @throws MappingException
+     * @throws ValidationException
+     * @throws \PHPUnit\Event\NoPreviousThrowableException
+     */
+    #[DataProvider('rejectedIntBodyProvider')]
+    public function testNullAndBoolForIntPropertyAreRejected(array $body): void
+    {
+        $request = $this->createStub(ServerRequestInterface::class);
+        $request->method('getParsedBody')->willReturn($body);
+        $request->method('getAttributes')->willReturn([]);
+        $request->method('getQueryParams')->willReturn([]);
+
+        try {
+            $this->mapper->map(IntFieldsDto::class, $request);
+            $this->fail('Expected MappingException');
+        } catch (MappingException $e) {
+            $this->assertInstanceOf(CastException::class, $e->getPrevious());
+        }
+    }
+
+    /**
+     * @throws MappingException
+     * @throws ValidationException
+     * @throws \PHPUnit\Event\NoPreviousThrowableException
+     */
+    public function testNullForNullableIntAndAbsentDefaultedIntAreKept(): void
+    {
+        $request = $this->createStub(ServerRequestInterface::class);
+        $request->method('getParsedBody')->willReturn(
+            ['count' => 3, 'nullableCount' => null, 'unionNullableCount' => null],
+        );
+        $request->method('getAttributes')->willReturn([]);
+        $request->method('getQueryParams')->willReturn([]);
+
+        $dto = $this->mapper->map(IntFieldsDto::class, $request);
+
+        $this->assertSame(3, $dto->count);
+        $this->assertNull($dto->nullableCount);
+        $this->assertNull($dto->unionNullableCount);
+        $this->assertSame(10, $dto->limit);
     }
 }

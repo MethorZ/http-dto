@@ -226,7 +226,7 @@ final readonly class DtoCaster implements CasterInterface
      *
      * @throws CastException
      */
-    private function toInt(mixed $value): mixed
+    private function toInt(mixed $value): int
     {
         return ScalarCaster::castToInt($value);
     }

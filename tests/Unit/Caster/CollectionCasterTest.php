@@ -8,7 +8,10 @@ use MethorZ\Dto\Caster\CastException;
 use MethorZ\Dto\Caster\CollectionCaster;
 use MethorZ\Dto\Caster\CasterRegistry;
 use MethorZ\Dto\Caster\DtoCaster;
+use MethorZ\Dto\Caster\ScalarCaster;
+use MethorZ\Dto\Tests\Fixtures\IntFieldsDto;
 use MethorZ\Dto\Tests\Fixtures\NestedDto;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use ReflectionParameter;
 
@@ -63,6 +66,104 @@ final class CollectionCasterTest extends TestCase
 
         $this->expectException(CastException::class);
         $caster->cast(['1', '1.5'], $this->createIntParameter());
+    }
+
+    /**
+     * @return iterable<string, array{mixed}>
+     */
+    public static function nonIntegerItemProvider(): iterable
+    {
+        yield 'null' => [null];
+        yield 'true' => [true];
+        yield 'false' => [false];
+        yield 'non-numeric string' => ['abc'];
+    }
+
+    /**
+     * @throws CastException
+     * @throws \ReflectionException
+     */
+    #[DataProvider('nonIntegerItemProvider')]
+    public function testRejectsNonIntegerIntCollectionItems(mixed $item): void
+    {
+        $caster = new CollectionCaster();
+
+        $this->expectException(CastException::class);
+        $caster->cast([1, $item], $this->createIntParameter());
+    }
+
+    /**
+     * @throws CastException
+     * @throws \ReflectionException
+     */
+    public function testFallbackRejectsBoolForIntParameterOfCollectionDto(): void
+    {
+        // No DtoCaster and no registry: items go through the basic castToDto() fallback
+        $caster = new CollectionCaster();
+
+        $this->expectException(CastException::class);
+        $caster->cast([['count' => true]], $this->createIntFieldsParameter());
+    }
+
+    /**
+     * @throws CastException
+     * @throws \ReflectionException
+     */
+    public function testRegistryRejectsNullAndBoolForIntParameterOfCollectionDto(): void
+    {
+        $caster = $this->createRegistryBackedCaster();
+
+        foreach ([['count' => null], ['count' => false]] as $item) {
+            try {
+                $caster->cast([$item], $this->createIntFieldsParameter());
+                $this->fail('Expected CastException for ' . var_export($item, true));
+            } catch (CastException) {
+                $this->addToAssertionCount(1);
+            }
+        }
+    }
+
+    /**
+     * @throws CastException
+     * @throws \ReflectionException
+     */
+    public function testKeepsNullAndDefaultsForNullableIntParametersOfCollectionDto(): void
+    {
+        $item = ['count' => '3', 'nullableCount' => null, 'unionNullableCount' => null];
+
+        foreach ([new CollectionCaster(), $this->createRegistryBackedCaster()] as $caster) {
+            $result = $caster->cast([$item], $this->createIntFieldsParameter());
+
+            $this->assertIsArray($result);
+            $this->assertInstanceOf(IntFieldsDto::class, $result[0]);
+            $this->assertSame(3, $result[0]->count);
+            $this->assertNull($result[0]->nullableCount);
+            $this->assertNull($result[0]->unionNullableCount);
+            $this->assertSame(10, $result[0]->limit);
+        }
+    }
+
+    private function createRegistryBackedCaster(): CollectionCaster
+    {
+        $registry = new CasterRegistry();
+        $registry->register(new ScalarCaster());
+        $dtoCaster = new DtoCaster($registry);
+        $registry->register($dtoCaster);
+
+        return new CollectionCaster($registry, $dtoCaster);
+    }
+
+    /**
+     * Helper method to create a ReflectionParameter with array<IntFieldsDto> type hint
+     *
+     * @param array<\MethorZ\Dto\Tests\Fixtures\IntFieldsDto> $items
+     * @throws \ReflectionException
+     * @phpcs:disable SlevomatCodingStandard.Functions.UnusedParameter.UnusedParameter
+     */
+    private function createIntFieldsParameter(array $items = []): ReflectionParameter
+    {
+        $reflection = new \ReflectionMethod($this, 'createIntFieldsParameter');
+        return $reflection->getParameters()[0];
     }
 
     /**

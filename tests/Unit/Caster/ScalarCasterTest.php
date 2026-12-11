@@ -134,22 +134,64 @@ final class ScalarCasterTest extends TestCase
     /**
      * @return iterable<string, array{mixed}>
      */
-    public static function nonNumericProvider(): iterable
+    public static function nonIntegerProvider(): iterable
     {
+        yield 'null' => [null];
+        yield 'true' => [true];
+        yield 'false' => [false];
         yield 'non-numeric string' => ['abc'];
         yield 'empty string' => [''];
-        yield 'bool' => [true];
         yield 'array' => [['1']];
+        yield 'object' => [new \stdClass()];
     }
 
     /**
      * @throws CastException
      */
-    #[DataProvider('nonNumericProvider')]
-    public function testLeavesNonNumericValuesUnconvertedForTheTypeCheck(mixed $value): void
+    #[DataProvider('nonIntegerProvider')]
+    public function testRejectsNonIntegerValuesForNonNullableInt(mixed $value): void
     {
         $param = $this->createParameter('int');
-        $this->assertSame($value, $this->caster->cast($value, $param));
+
+        $this->expectException(CastException::class);
+        $this->caster->cast($value, $param);
+    }
+
+    /**
+     * @throws CastException
+     */
+    #[DataProvider('nonIntegerProvider')]
+    public function testCastToIntRejectsNonIntegerValues(mixed $value): void
+    {
+        $this->expectException(CastException::class);
+        ScalarCaster::castToInt($value);
+    }
+
+    /**
+     * @throws CastException
+     * @throws \ReflectionException
+     */
+    public function testKeepsNullForNullableInt(): void
+    {
+        foreach ($this->createNullableIntParameters() as $param) {
+            $this->assertNull($this->caster->cast(null, $param));
+        }
+    }
+
+    /**
+     * @throws CastException
+     * @throws \ReflectionException
+     */
+    public function testRejectsBoolForNullableInt(): void
+    {
+        foreach ($this->createNullableIntParameters() as $param) {
+            try {
+                $this->caster->cast(false, $param);
+                $this->fail('Expected CastException for false in ' . $param->getName());
+            } catch (CastException) {
+                $this->addToAssertionCount(1);
+            }
+        }
     }
 
     public function testCastsToFloat(): void
@@ -197,5 +239,19 @@ final class ScalarCasterTest extends TestCase
         $params = $reflection->getParameters();
 
         return $params[0];
+    }
+
+    /**
+     * Parameters declared as ?int and as int|null
+     *
+     * @return list<ReflectionParameter>
+     * @throws \ReflectionException
+     * @phpcs:disable SlevomatCodingStandard.Functions.UnusedParameter.UnusedParameter
+     */
+    private function createNullableIntParameters(): array
+    {
+        $reflection = new \ReflectionFunction(fn (?int $shortForm, int|null $unionForm) => null);
+
+        return $reflection->getParameters();
     }
 }

@@ -7,16 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [2.3.0] - Unreleased
+## [3.0.0] - Unreleased
 
-### Fixed
-- `int` parameters no longer truncate numeric input. `ScalarCaster`, `DtoCaster` (scalar fallback without a registry) and `CollectionCaster` (`array<int>` items) cast with `(int)`, so `"1.5"` became `1`, `2.5` became `2`, `"1e3"` became `1000` and `"9223372036854775808"` became `PHP_INT_MAX`, all before validation ran. Numeric values that are not exact integers now throw a `CastException`, which `RequestDtoMapper` reports as a `MappingException` (HTTP 400 with the Mezzio default error handler).
-
-### Added
-- `ScalarCaster::castToInt()`: the shared int conversion rule. It converts an `int` as-is, a finite whole `float` within the int range (`2.0` -> `2`), and a string made of optional surrounding whitespace, an optional `+` or `-` sign and decimal digits within the int range (leading zeros allowed: `"007"` -> `7`). Non-numeric values (`"abc"`, `true`, arrays) are returned unconverted for the constructor type check, as before; `null` still becomes `0` for a non-nullable `int`.
+This is a major release because requests that v2 accepted now fail mapping: `int` parameters accept only values that are exact integers. See UPGRADE.md.
 
 ### Changed
-- Requests that send a fractional, decimal-notation (`"2.0"`), exponent (`"1e3"`) or out-of-range value to an `int` parameter now fail mapping instead of succeeding with a cut-off value. See UPGRADE.md.
+- **BREAKING**: `int` parameters reject every value that is not an exact integer with a `CastException`, which `RequestDtoMapper` reports as a `MappingException` (HTTP 400 with the Mezzio default error handler). This applies to top-level parameters, nested DTOs and `array<int>` collection items.
+- **BREAKING**: `null` for a non-nullable `int` parameter is rejected instead of becoming `0`. This includes an `int` parameter with a default value when the request sends the key with `null`; a key that is absent still gets the default. `null` for `?int` or `int|null` stays `null`, as before.
+- **BREAKING**: `true` and `false` for an `int` parameter (nullable or not) are rejected instead of becoming `1` and `0`.
+- **BREAKING**: fractional (`"1.5"`, `2.5`), decimal-notation (`"2.0"`), exponent (`"1e3"`) and out-of-range (`"9223372036854775808"`, `INF`, `NAN`) values are rejected instead of being cut off with `(int)` before validation ran.
+- Non-numeric strings, arrays and objects for an `int` parameter now fail in the caster. Top-level and nested parameters already failed for them (constructor `TypeError`, also reported as `MappingException`); items of an `array<int>` collection were kept unconverted and are now rejected.
+
+### Added
+- `ScalarCaster::castToInt(mixed $value): int`: the shared int conversion rule used by `ScalarCaster`, `DtoCaster` (scalar fallback without a registry) and `CollectionCaster`. It returns an `int` as-is, a finite whole `float` within the int range (`2.0` -> `2`), and a string made of optional surrounding whitespace, an optional `+` or `-` sign and decimal digits within the int range (leading zeros allowed: `"007"` -> `7`). Every other value throws a `CastException`. Callers handle nullable parameters before calling it.
+
+### Unchanged
+- `float`, `string` and `bool` parameters keep their v2 casts, including `null` -> `0.0` / `""` / `false` for non-nullable parameters.
+- In nested DTOs and collection items a key whose value is `null` is treated like an absent key: the parameter default applies, and a parameter without a default fails with "Missing required parameter".
 
 ## [2.2.1] - 2026-10-22
 

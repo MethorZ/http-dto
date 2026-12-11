@@ -41,27 +41,28 @@ final readonly class ScalarCaster implements CasterInterface
      * - float: only when finite, whole and within the int range (2.0 -> 2)
      * - string: optional surrounding whitespace, an optional "+" or "-" sign and
      *   decimal digits (leading zeros allowed), within the int range ("007" -> 7)
-     * - null: 0 (unchanged legacy behaviour, mirrors the string and float casts)
      *
-     * Numeric values that are not exact integers ("1.5", "2.0", "1e3", 2.5,
-     * values beyond PHP_INT_MAX/PHP_INT_MIN, INF, NAN) throw a CastException
-     * instead of being truncated. Non-numeric values ("abc", bool, arrays) are
-     * returned unconverted so the DTO constructor type check handles them.
+     * Every other value throws a CastException instead of being converted or
+     * passed on: numeric values that are not exact integers ("1.5", "2.0",
+     * "1e3", 2.5, values beyond PHP_INT_MAX/PHP_INT_MIN, INF, NAN), null, bool,
+     * non-numeric strings, arrays and objects. Passing them on is not safe: the
+     * DTO is built through ReflectionClass::newInstanceArgs(), which coerces in
+     * weak mode (true -> 1), and items of an array<int> collection get no type
+     * check at all.
+     *
+     * Callers handle a nullable parameter before calling this method: null for
+     * ?int or int|null stays null.
      *
      * @throws CastException
      */
-    public static function castToInt(mixed $value): mixed
+    public static function castToInt(mixed $value): int
     {
         if (is_int($value)) {
             return $value;
         }
 
-        if ($value === null) {
-            return 0;
-        }
-
         if (! is_numeric($value)) {
-            return $value;
+            throw CastException::invalidValue('int', $value, 'Value is not an integer');
         }
 
         $int = is_float($value) ? self::wholeFloatToInt($value) : self::integerStringToInt($value);
@@ -137,7 +138,7 @@ final readonly class ScalarCaster implements CasterInterface
      *
      * @throws CastException
      */
-    private function toInt(mixed $value): mixed
+    private function toInt(mixed $value): int
     {
         return self::castToInt($value);
     }
