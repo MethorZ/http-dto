@@ -5,7 +5,7 @@
 [![CI](https://github.com/MethorZ/http-dto/actions/workflows/ci.yml/badge.svg)](https://github.com/MethorZ/http-dto/actions/workflows/ci.yml)
 [![codecov](https://codecov.io/gh/MethorZ/http-dto/graph/badge.svg)](https://codecov.io/gh/MethorZ/http-dto)
 [![PHPStan](https://img.shields.io/badge/PHPStan-level%209-brightgreen.svg)](https://phpstan.org/)
-[![PHP Version](https://img.shields.io/badge/php-~8.4.27%20%7C%7C%20~8.5.12-blue.svg)](https://php.net)
+[![PHP Version](https://img.shields.io/badge/php-~8.4.28%20%7C%7C%20~8.5.13%20%7C%7C%20~8.6.0-blue.svg)](https://php.net)
 [![License](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 
 ## What is this?
@@ -23,8 +23,11 @@ This package provides **automatic** Data Transfer Object (DTO) handling for PSR-
 ## Installation
 
 ```bash
-composer require methorz/http-dto
+composer require methorz/http-dto:^4.0
 ```
+
+Upgrading from 3.x: requests that 3.x accepted can fail mapping in 4.0; see
+[UPGRADE.md](UPGRADE.md).
 
 ## Quick Example
 
@@ -181,9 +184,11 @@ public function getDependencies(): array
                         'errors' => $e->getErrors(),
                     ], 422);
                 }
+                // getClientMessage() never contains class names or PHP error
+                // text; log $e (with its previous exceptions) for the details.
                 return new JsonResponse([
                     'success' => false,
-                    'error' => $e->getMessage(),
+                    'error' => $e->getClientMessage(),
                 ], 400);
             },
         ],
@@ -246,7 +251,57 @@ HTTP Response: 201 Created
 - ✅ **Cleaner architecture** - Clear separation: middleware for cross-cutting, wrapper for handler-specific
 - ✅ **Easy to use** - Just wrap your handler in routes configuration
 
+## Request Data and Type Rules
+
+- **Sources:** query parameters, then the parsed body (or the JSON body when the
+  `Content-Type` is `application/json`), then route and middleware attributes.
+  Attributes always win: a client cannot override a route or authentication
+  attribute such as `userId`, whatever its value (including `null`, objects and arrays).
+- **Malformed JSON** in a JSON request fails with a `MappingException`
+  ("Request body is not valid JSON"); an empty body counts as no data.
+- **Strict scalars:** `string` takes strings and integers; `int` takes exact
+  integers and integer strings; `float` takes finite numbers and numeric strings
+  (`"1e999"` is rejected); `bool` takes `true`/`false`, `1`/`0` and the strings
+  `"1"`, `"0"`, `"true"`, `"false"`. `null` for a non-nullable parameter and
+  every other value fail mapping.
+- **Dates:** `DateTimeImmutable` parameters take ISO-8601 strings
+  (`2026-01-02`, `2026-01-02T10:00:00Z`, `2026-01-02T10:00:00.5+01:00`) or
+  integer Unix timestamps (JSON numbers such as `1700000000`; a digit string
+  is not a timestamp). Relative formats such as `"tomorrow"` and `""` are
+  rejected. Built-in PHP classes other than these (mutable `DateTime`,
+  `ArrayObject`, ...) and classes extending them are never built from client
+  data.
+- **Numbers out of range:** a body number that does not fit a float (`1e400`)
+  fails mapping ("Request body contains a number that is out of range")
+  wherever it appears, including `mixed` and `int|float` parameters.
+- **Framework attribute names:** a request attribute that is not mapped
+  (`route`, `handler`, `middleware`, `request-target`, ...) also keeps a
+  client value of the same name out of the DTO.
+- **Collections:** an `array` parameter is typed by its `@param` (or
+  `@phpstan-param`, `@psalm-param`, promoted-property `@var`) tag:
+  `array<T>`, `array<K, T>`, `list<T>`, `non-empty-array<T>`,
+  `non-empty-list<T>` and `T[]`, nested to any depth. `T` may be a scalar,
+  an enum, `DateTimeImmutable`, `UuidInterface` or a DTO class; short class
+  names resolve against the DTO's namespace and `use` imports. Every item is
+  cast and checked; a wrong item fails mapping and names its path
+  (`$items[2].size`). Item types the caster cannot check (unions other than
+  `T|null`, unknown classes, pseudo-types such as `positive-int`) fail mapping
+  instead of passing values through unchecked, and so does a tag that names
+  the parameter but cannot be read, or several unnamed `@var` tags in one
+  constructor docblock.
+
 ## Error Handling
+
+`MappingException::getClientMessage()` returns text that is safe to send to a
+client: the name of a missing or invalid parameter, "Request body is not valid
+JSON", or a generic message. Class names and PHP error text stay in
+`getMessage()` and the previous exceptions; the Mezzio `dto.error_handler`
+logs them with `error_log()` and answers HTTP 400. A `TypeError` raised while
+validating the mapped DTO (for example a custom string constraint given an
+array) is a `MappingException` with the generic message when PHP names the type
+the client sent to a top-level untyped or `mixed` parameter; every other
+`TypeError` (including values inside nested DTOs, collection items and array
+elements) and every other validator exception propagates unchanged.
 
 The middleware automatically handles validation errors:
 
@@ -289,7 +344,7 @@ The middleware automatically handles validation errors:
 
 ## Requirements
 
-- PHP 8.4 (>= 8.4.27) or PHP 8.5 (>= 8.5.12)
+- PHP 8.4 (>= 8.4.28), PHP 8.5 (>= 8.5.13) or PHP 8.6
 - PSR-7 (HTTP Message Interface)
 - PSR-15 (HTTP Server Middleware)
 - Symfony Validator

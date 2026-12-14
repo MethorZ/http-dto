@@ -60,7 +60,7 @@ Feature suggestions are welcome! Please:
 
 - **PSR-12** coding style
 - **PHPStan Level 9** type safety (0 errors required)
-- **PHP 8.2+** features encouraged
+- **PHP 8.4+** features encouraged
 - **Type hints** on all parameters and return types
 - **Readonly properties** where appropriate
 - **Strict types** declaration in every file

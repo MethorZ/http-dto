@@ -7,6 +7,37 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [4.0.0] - 2026-12-14
+
+Major release: it closes security issues in request mapping, and requests that 3.x accepted can now fail mapping. See [UPGRADE.md](UPGRADE.md).
+
+### Security
+- Route and middleware attributes always win over client input. Before, an attribute whose value was `null`, an object or an array was skipped, so a client could set the parameter (for example `userId`) through the query string or body.
+- Collection items are checked against the `@param` type. Before, `array<ShortName>` passed raw arrays (short names were not resolved against the namespace and `use` imports), `list<T>` was ignored, `array<string>` accepted arrays and objects, and enum items called a method that did not exist. Supported: `array<T>`, `array<K, T>`, `list<T>`, `non-empty-array<T>`, `non-empty-list<T>`, `T[]`, nested. Unsupported item types (unions other than `T|null`, unknown classes, pseudo-types such as `positive-int`) now fail mapping instead of passing values through.
+- Strict scalar casts for top-level parameters, nested DTOs and collection items (`ScalarCaster`, `DtoCaster`, `CollectionCaster`):
+  - `bool`: only `true`/`false`, `1`/`0` and the strings `"1"`, `"0"`, `"true"`, `"false"` (case-insensitive). `"false"`, `"no"`, other strings, other numbers and arrays no longer become `true`/`false`.
+  - `float`: only finite ints, floats and numeric strings. `"1e999"` (INF), `NAN` and non-numeric strings are rejected.
+  - `string`: only strings and ints. Floats, bools, arrays and objects are rejected.
+  - `null` for a non-nullable `string`, `float` or `bool` is rejected instead of becoming `""`, `0.0` or `false`.
+  - Nested DTOs and DTO collection items treat `null` like top-level parameters: a key sent with `null` gives `null` for a nullable parameter and fails for a non-nullable one (before, it counted as absent and got the default). An absent nullable parameter without a default gets `null` instead of failing with "Missing required parameter".
+  - DTOs are built with `new` from strict-types code, so the constructor no longer coerces values in weak mode (`true` for an `int|string` union stays rejected).
+- `MappingException` messages for clients no longer contain class names or PHP `TypeError` text. New `MappingException::getClientMessage()` (generic text, or the name of the missing or invalid parameter), `getParameterPath()` and `getDtoClass()`. `getMessage()` of `instantiationFailed()` and `missingRequiredParameter()` no longer names the DTO class; the cause stays available as the previous exception.
+- The Mezzio `dto.error_handler` sends `getClientMessage()` as `detail`, logs the DTO class and cause chain with `error_log()`, and encodes with `JSON_INVALID_UTF8_SUBSTITUTE`, so non-UTF-8 input no longer breaks the error response.
+- A malformed JSON body (`Content-Type: application/json`) fails with `MappingException::malformedJson()` (HTTP 400) instead of being treated as an empty body. An empty or whitespace-only body still counts as no data.
+- `DateTimeImmutable` parameters and items accept only ISO-8601 dates and date-times (`2026-01-02`, `2026-01-02T10:00`, seconds, fractions up to 6 digits, `Z` or an offset). `""`, relative formats (`"tomorrow"`, `"+1 day"`) and invalid dates (`2026-02-30`) are rejected. Ints (JSON numbers) are still read as Unix timestamps; digit strings are not.
+- Body numbers that decode to `INF` or `NAN` (`1e400`), in a JSON body or a parsed body, fail mapping with `MappingException::nonFiniteNumber()` (HTTP 400). Before, they reached `mixed`, `int|float` and nested `mixed` parameters.
+- Built-in PHP classes (for example mutable `DateTime`, `ArrayObject`) and userland classes extending one are no longer built from client arrays as nested DTOs or collection items. Before, `{"when": {"datetime": "+1 day"}}` built a `DateTime` for a `?DateTime` parameter.
+- When the request carries an attribute that is not mapped (`route`, `handler`, `middleware`, `request-target`, `middleware-matched`, `_route`, `_route_params`, `__route__`), a client value with the same key is dropped as well. Before, a DTO parameter named `route` or `handler` took the client value.
+- Collection doc types: `list<T> | null` (spaces around `|`) is read, `@var <type> $name` tags in the constructor docblock are used whatever their number, and a tag that names the parameter but cannot be read, or several unnamed `@var` tags, fail mapping. Before, these cases skipped item checks.
+- A `TypeError` raised while validating the mapped DTO becomes `MappingException::unvalidatableValue()` (HTTP 400, generic client message, cause as previous exception) when PHP reports a value of the type the client sent to a top-level untyped or `mixed` parameter (for example a string-only custom constraint given an array or `true`). Every other `TypeError`, including one for a value inside a nested DTO, a collection item or an array element, and every other validator exception propagates unchanged.
+- `EnumCaster::castToEnum()`, `DateTimeCaster::castToDateTime()`, `UuidCaster::castToUuid()` and `ScalarCaster::castToString()`, `castToFloat()`, `castToBool()`, `castToType()` are new public helpers used by all casters.
+- `JsonResponseFactory::DEFAULT_JSON_FLAGS` is now public.
+
+### Changed
+- PHP requirement raised to `~8.4.28 || ~8.5.13 || ~8.6.0` (8.4.28 and 8.5.13 are security releases). PHP 8.6 is now supported.
+- Updated development dependencies: symfony/validator ^7.4.23 || ^8.1.11, phpunit/phpunit ^13.5, phpstan/phpstan ^2.4, slevomat/coding-standard ^8.32, squizlabs/php_codesniffer ^4.0.4.
+- CI tests PHP 8.4.28, 8.5.13 and 8.6.0.
+
 ## [3.0.1] - 2026-12-11
 
 ### Fixed
@@ -127,6 +158,10 @@ This is a backwards-compatible feature addition. No breaking changes.
 - Comprehensive test suite
 - Complete documentation with examples
 
+[Unreleased]: https://github.com/methorz/http-dto/compare/v4.0.0...HEAD
+[4.0.0]: https://github.com/methorz/http-dto/releases/tag/v4.0.0
+[3.0.1]: https://github.com/methorz/http-dto/releases/tag/v3.0.1
+[3.0.0]: https://github.com/methorz/http-dto/releases/tag/v3.0.0
 [2.2.1]: https://github.com/methorz/http-dto/releases/tag/v2.2.1
 [2.2.0]: https://github.com/methorz/http-dto/releases/tag/v2.2.0
 [2.1.3]: https://github.com/methorz/http-dto/releases/tag/v2.1.3

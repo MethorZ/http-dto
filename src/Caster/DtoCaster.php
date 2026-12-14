@@ -4,11 +4,18 @@ declare(strict_types=1);
 
 namespace MethorZ\Dto\Caster;
 
+use DateTimeImmutable;
+use DateTimeInterface;
+use Ramsey\Uuid\Uuid;
+use Ramsey\Uuid\UuidInterface;
 use ReflectionClass;
 use ReflectionNamedType;
 use ReflectionParameter;
 use Throwable;
 
+use function array_key_exists;
+use function class_exists;
+use function enum_exists;
 use function is_array;
 
 /**
@@ -33,6 +40,9 @@ final readonly class DtoCaster implements CasterInterface
     ) {
     }
 
+    /**
+     * @throws CastException
+     */
     public function cast(mixed $value, ReflectionParameter $parameter): mixed
     {
         $type = $parameter->getType();
@@ -55,8 +65,14 @@ final readonly class DtoCaster implements CasterInterface
 
         // Cast from array
         if (is_array($value)) {
+            if (! class_exists($dtoClass)) {
+                throw CastException::unsupportedType($dtoClass);
+            }
+
             try {
                 return $this->instantiateDto($dtoClass, $value);
+            } catch (CastException $e) {
+                throw $e;
             } catch (Throwable $e) {
                 throw CastException::castFailed($dtoClass, $value, $e);
             }
@@ -96,14 +112,29 @@ final readonly class DtoCaster implements CasterInterface
     /**
      * Instantiate nested DTO from array data
      *
+     * The DTO is built with "new" from this strict_types file, so values reach
+     * its constructor without weak coercion (true does not become 1). Built-in
+     * PHP classes and classes extending one are refused.
+     *
      * @param class-string $dtoClass
-     * @param array<string, mixed> $data
+     * @param array<mixed> $data
      * @throws CastException
      * @throws \ReflectionException
      */
     public function instantiateDto(string $dtoClass, array $data): object
     {
         $reflection = new ReflectionClass($dtoClass);
+
+        // Built-in classes (DateTime, ArrayObject, SplFileObject, ...) and
+        // userland classes extending them are not DTOs: building them from
+        // client arrays would let a client choose the built-in constructor's
+        // arguments, e.g. {"datetime": "+1 day"}
+        for ($class = $reflection; $class !== false; $class = $class->getParentClass()) {
+            if ($class->isInternal()) {
+                throw CastException::unsupportedType($dtoClass);
+            }
+        }
+
         $constructor = $reflection->getConstructor();
 
         if ($constructor === null) {
@@ -119,17 +150,20 @@ final readonly class DtoCaster implements CasterInterface
         foreach ($constructor->getParameters() as $param) {
             $paramName = $param->getName();
 
-            // Get value from array
-            if (! isset($data[$paramName])) {
+            if (! array_key_exists($paramName, $data)) {
                 if ($param->isDefaultValueAvailable()) {
                     $args[] = $param->getDefaultValue();
                     continue;
                 }
 
-                throw CastException::invalidValue(
-                    $dtoClass,
-                    $data,
-                    sprintf('Missing required parameter: %s', $paramName),
+                if ($param->allowsNull()) {
+                    $args[] = null;
+                    continue;
+                }
+
+                throw CastException::forParameter(
+                    $paramName,
+                    CastException::invalidValue($dtoClass, $data, 'Missing required parameter'),
                 );
             }
 
@@ -141,105 +175,96 @@ final readonly class DtoCaster implements CasterInterface
             }
         }
 
-        return $reflection->newInstanceArgs($args);
+        return new $dtoClass(...$args);
     }
 
     /**
-     * Cast parameter value using the registry if available
+     * Cast parameter value using the registry if available, otherwise with the
+     * same strict casts the registry casters use
      *
      * @throws CastException
+     * @throws \ReflectionException
      */
     private function castParameter(mixed $value, ReflectionParameter $param): mixed
     {
-        // Try registry-based casting first
-        $registryResult = $this->tryCastViaRegistry($value, $param);
+        $caster = $this->registry?->resolve($param);
 
-        if ($registryResult !== null) {
-            return $registryResult;
-        }
-
-        // Fallback to basic type casting
-        $type = $param->getType();
-
-        if (! $type instanceof ReflectionNamedType) {
-            return $value;
-        }
-
-        $typeName = $type->getName();
-
-        // Handle nested DTOs recursively
-        if (class_exists($typeName) && is_array($value)) {
-            /** @var class-string $typeName */
-            /** @var array<string, mixed> $value */
-            return $this->instantiateDto($typeName, $value);
-        }
-
-        // Basic scalar casting
-        return $this->castScalar($value, $typeName);
-    }
-
-    /**
-     * Try to cast value using the registry
-     *
-     * @return mixed|null Returns null if registry couldn't cast, otherwise the casted value
-     * @throws CastException
-     */
-    private function tryCastViaRegistry(mixed $value, ReflectionParameter $param): mixed
-    {
-        if ($this->registry === null) {
-            return null;
-        }
-
-        $caster = $this->registry->resolve($param);
-
-        // Avoid infinite recursion - don't use DtoCaster for parameters
+        // Avoid infinite recursion - nested DTOs are handled below
         if ($caster !== null && ! $caster instanceof self) {
             return $caster->cast($value, $param);
         }
 
-        return null;
+        $type = $param->getType();
+
+        // Untyped, union and intersection parameters get the value as-is; the
+        // strict "new" in instantiateDto() rejects a value the type does not allow
+        if (! $type instanceof ReflectionNamedType) {
+            return $value;
+        }
+
+        if ($value === null && $type->allowsNull()) {
+            return null;
+        }
+
+        $typeName = $type->getName();
+
+        if ($typeName === 'array') {
+            return $this->castArray($value, $param);
+        }
+
+        if ($type->isBuiltin()) {
+            return ScalarCaster::castToType($value, $typeName);
+        }
+
+        return $this->castObject($value, $typeName);
     }
 
     /**
-     * Cast value to scalar type
-     *
      * @throws CastException
+     * @throws \ReflectionException
      */
-    private function castScalar(mixed $value, string $typeName): mixed
+    private function castArray(mixed $value, ReflectionParameter $param): mixed
     {
-        return match ($typeName) {
-            'string' => $this->toScalarString($value),
-            'int' => $this->toInt($value),
-            'float' => $this->toFloat($value),
-            'bool' => (bool) $value,
-            'array' => is_array($value) ? $value : (array) $value,
-            default => $value,
-        };
+        // Collections declared in the docblock (array<ItemDto>, list<int>) get their items checked
+        $collectionCaster = new CollectionCaster(null, $this);
+
+        if ($collectionCaster->supports($param)) {
+            return $collectionCaster->cast($value, $param);
+        }
+
+        if (! is_array($value)) {
+            throw CastException::invalidValue('array', $value, 'Value is not an array');
+        }
+
+        return $value;
     }
 
     /**
-     * Cast value to string if possible
-     */
-    private function toScalarString(mixed $value): mixed
-    {
-        return is_scalar($value) || $value === null ? (string) $value : $value;
-    }
-
-    /**
-     * Cast value to int if it represents an integer exactly
-     *
      * @throws CastException
+     * @throws \ReflectionException
      */
-    private function toInt(mixed $value): int
+    private function castObject(mixed $value, string $typeName): mixed
     {
-        return ScalarCaster::castToInt($value);
-    }
+        if ($value instanceof $typeName) {
+            return $value;
+        }
 
-    /**
-     * Cast value to float if possible
-     */
-    private function toFloat(mixed $value): mixed
-    {
-        return is_numeric($value) || $value === null ? (float) $value : $value;
+        if (enum_exists($typeName)) {
+            return EnumCaster::castToEnum($value, $typeName);
+        }
+
+        if ($typeName === DateTimeImmutable::class || $typeName === DateTimeInterface::class) {
+            return DateTimeCaster::castToDateTime($value);
+        }
+
+        if ($typeName === UuidInterface::class || $typeName === Uuid::class) {
+            return UuidCaster::castToUuid($value);
+        }
+
+        if (class_exists($typeName) && is_array($value)) {
+            return $this->instantiateDto($typeName, $value);
+        }
+
+        throw CastException::invalidValue($typeName, $value, 'Value does not match the declared type');
     }
 }

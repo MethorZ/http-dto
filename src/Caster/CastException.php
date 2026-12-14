@@ -26,6 +26,14 @@ final class CastException extends RuntimeException
     private string $reason = '';
 
     /**
+     * Path of the parameter that failed, e.g. "items[2].size"; null when no parameter is named
+     */
+    public function getParameterPath(): ?string
+    {
+        return $this->parameterPath;
+    }
+
+    /**
      * Name the parameter whose value failed to cast
      *
      * The segment is a parameter name ("size") or a collection key ("[2]").

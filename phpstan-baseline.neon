@@ -1,54 +1,6 @@
 parameters:
 	ignoreErrors:
 		-
-			message: '#^Call to an undefined static method MethorZ\\Dto\\Caster\\EnumCaster\:\:castToEnum\(\)\.$#'
-			identifier: staticMethod.notFound
-			count: 1
-			path: src/Caster/CollectionCaster.php
-
-		-
-			message: '#^Method MethorZ\\Dto\\Caster\\CollectionCaster\:\:castItem\(\) throws checked exception ReflectionException but it''s missing from the PHPDoc @throws tag\.$#'
-			identifier: missingType.checkedException
-			count: 1
-			path: src/Caster/CollectionCaster.php
-
-		-
-			message: '#^Method MethorZ\\Dto\\Caster\\CollectionCaster\:\:castParameterValue\(\) throws checked exception ReflectionException but it''s missing from the PHPDoc @throws tag\.$#'
-			identifier: missingType.checkedException
-			count: 2
-			path: src/Caster/CollectionCaster.php
-
-		-
-			message: '#^Parameter \#1 \$data of method MethorZ\\Dto\\Caster\\CollectionCaster\:\:castToDto\(\) expects array\<string, mixed\>, array\<mixed, mixed\> given\.$#'
-			identifier: argument.type
-			count: 2
-			path: src/Caster/CollectionCaster.php
-
-		-
-			message: '#^Method MethorZ\\Dto\\Caster\\DtoCaster\:\:castParameter\(\) throws checked exception ReflectionException but it''s missing from the PHPDoc @throws tag\.$#'
-			identifier: missingType.checkedException
-			count: 1
-			path: src/Caster/DtoCaster.php
-
-		-
-			message: '#^Parameter \#1 \$dtoClass of method MethorZ\\Dto\\Caster\\DtoCaster\:\:instantiateDto\(\) expects class\-string, string given\.$#'
-			identifier: argument.type
-			count: 1
-			path: src/Caster/DtoCaster.php
-
-		-
-			message: '#^Parameter \#2 \$data of method MethorZ\\Dto\\Caster\\DtoCaster\:\:instantiateDto\(\) expects array\<string, mixed\>, array\<mixed, mixed\> given\.$#'
-			identifier: argument.type
-			count: 1
-			path: src/Caster/DtoCaster.php
-
-		-
-			message: '#^PHPDoc tag @var with type BackedEnum is not subtype of native type class\-string\<UnitEnum\>\.$#'
-			identifier: varTag.nativeType
-			count: 1
-			path: src/Caster/EnumCaster.php
-
-		-
 			message: '#^PHPDoc tag @var with type \(callable\)\|Psr\\Http\\Message\\ResponseInterface is not subtype of native type MethorZ\\Dto\\Handler\\DtoHandlerInterface\.$#'
 			identifier: varTag.nativeType
 			count: 1
@@ -71,18 +23,6 @@ parameters:
 			identifier: varTag.nativeType
 			count: 1
 			path: src/Middleware/DtoParameterInjectionMiddleware.php
-
-		-
-			message: '#^Call to function is_array\(\) with array will always evaluate to true\.$#'
-			identifier: function.alreadyNarrowedType
-			count: 1
-			path: src/RequestDtoMapper.php
-
-		-
-			message: '#^Method MethorZ\\Dto\\RequestDtoMapper\:\:mapConstructorParameters\(\) throws checked exception MethorZ\\Dto\\Caster\\CastException but it''s missing from the PHPDoc @throws tag\.$#'
-			identifier: missingType.checkedException
-			count: 1
-			path: src/RequestDtoMapper.php
 
 		-
 			message: '#^Method MethorZ\\Dto\\Response\\AbstractDto\:\:fromArray\(\) throws checked exception InvalidArgumentException but it''s missing from the PHPDoc @throws tag\.$#'
@@ -350,24 +290,6 @@ parameters:
 
 		-
 			message: '#^Method MethorZ\\Dto\\Tests\\Unit\\RequestDtoMapperTest\:\:testMapThrowsExceptionForNonExistentClass\(\) throws checked exception PHPUnit\\Event\\NoPreviousThrowableException but it''s missing from the PHPDoc @throws tag\.$#'
-			identifier: missingType.checkedException
-			count: 1
-			path: tests/Unit/RequestDtoMapperTest.php
-
-		-
-			message: '#^Method MethorZ\\Dto\\Tests\\Unit\\RequestDtoMapperTest\:\:testNonScalarAttributesAreExcluded\(\) throws checked exception MethorZ\\Dto\\Exception\\MappingException but it''s missing from the PHPDoc @throws tag\.$#'
-			identifier: missingType.checkedException
-			count: 1
-			path: tests/Unit/RequestDtoMapperTest.php
-
-		-
-			message: '#^Method MethorZ\\Dto\\Tests\\Unit\\RequestDtoMapperTest\:\:testNonScalarAttributesAreExcluded\(\) throws checked exception MethorZ\\Dto\\Exception\\ValidationException but it''s missing from the PHPDoc @throws tag\.$#'
-			identifier: missingType.checkedException
-			count: 1
-			path: tests/Unit/RequestDtoMapperTest.php
-
-		-
-			message: '#^Method MethorZ\\Dto\\Tests\\Unit\\RequestDtoMapperTest\:\:testNonScalarAttributesAreExcluded\(\) throws checked exception PHPUnit\\Event\\NoPreviousThrowableException but it''s missing from the PHPDoc @throws tag\.$#'
 			identifier: missingType.checkedException
 			count: 1
 			path: tests/Unit/RequestDtoMapperTest.php

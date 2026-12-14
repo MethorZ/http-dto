@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace MethorZ\Dto;
 
+use JsonException;
 use MethorZ\Dto\Cache\ReflectionCache;
 use MethorZ\Dto\Caster\CasterRegistry;
 use MethorZ\Dto\Caster\CastException;
@@ -18,12 +19,26 @@ use MethorZ\Dto\Exception\ValidationException;
 use MethorZ\Dto\Validator\NullValidator;
 use MethorZ\Dto\Validator\ValidatorInterface;
 use Psr\Http\Message\ServerRequestInterface;
-use ReflectionException;
+use ReflectionNamedType;
 use ReflectionParameter;
 use Throwable;
+use TypeError;
 
 use function array_key_exists;
+use function array_merge;
+use function array_values;
+use function get_debug_type;
+use function in_array;
 use function is_array;
+use function is_bool;
+use function is_finite;
+use function is_float;
+use function json_decode;
+use function preg_match;
+use function str_contains;
+use function trim;
+
+use const JSON_THROW_ON_ERROR;
 
 final readonly class RequestDtoMapper implements RequestDtoMapperInterface
 {
@@ -95,16 +110,32 @@ final readonly class RequestDtoMapper implements RequestDtoMapperInterface
                 $dtoClass,
             );
 
-            // Instantiate DTO
-            $dto = $reflection->newInstanceArgs($constructorArgs);
-        } catch (ReflectionException $e) {
-            throw MappingException::instantiationFailed($dtoClass, $e);
+            $looseInputTypes = $this->looseInputTypes($parameters, $constructorArgs, $requestData);
+
+            // Instantiate from this strict_types file: unlike
+            // ReflectionClass::newInstanceArgs() no weak coercion (true -> 1)
+            $dto = new $dtoClass(...$constructorArgs);
+        } catch (MappingException $e) {
+            throw $e;
         } catch (Throwable $e) {
             throw MappingException::instantiationFailed($dtoClass, $e);
         }
 
-        // Validate DTO (validator throws ValidationException if validation fails)
-        $this->validator->validate($dto);
+        // Validate DTO (validator throws ValidationException if validation fails).
+        // Built-in constraints turn values of the wrong type into violations; a
+        // constraint validator written for one type can still raise a TypeError.
+        // It is a mapping failure only when PHP reports a value of the type that
+        // the client sent to an untyped or mixed parameter; any other exception
+        // is a developer error and propagates unchanged.
+        try {
+            $this->validator->validate($dto);
+        } catch (TypeError $e) { // @phpstan-ignore catch.neverThrown (raised at runtime by constraint validators)
+            if (! self::isCausedByLooseInput($e, $looseInputTypes)) {
+                throw $e;
+            }
+
+            throw MappingException::unvalidatableValue($dtoClass, $e);
+        }
 
         return $dto;
     }
@@ -113,58 +144,33 @@ final readonly class RequestDtoMapper implements RequestDtoMapperInterface
      * Extract data from request body, query parameters, and route attributes
      *
      * Priority order (highest to lowest):
-     * 1. Route attributes (e.g., {id} from /items/{id})
+     * 1. Route and middleware attributes (e.g., {id} from /items/{id}, an
+     *    authenticated user id): always win, whatever their value, including
+     *    null, objects and arrays, so client input never replaces them
      * 2. Request body (POST/PUT JSON or form data)
      * 3. Query parameters (e.g., ?limit=10&offset=0)
      *
      * @return array<string, mixed>
+     * @throws MappingException When a JSON body is not valid JSON or a body number is not finite
      */
     private function extractRequestData(ServerRequestInterface $request): array
     {
-        $data = [];
-
         // Start with query parameters (lowest priority)
-        $queryParams = $request->getQueryParams();
-        if (is_array($queryParams)) {
-            $data = $queryParams;
-        }
+        $data = $request->getQueryParams();
 
         // Get parsed body (POST/PUT data) - higher priority than query params
         $body = $request->getParsedBody();
 
         if (is_array($body) && $body !== []) {
             // Body already parsed and contains data (form data or upstream middleware)
+            $this->assertFiniteNumbers($body);
             $data = array_merge($data, $body);
-        } else {
+        } elseif (str_contains($request->getHeaderLine('Content-Type'), 'application/json')) {
             // PSR-7 doesn't auto-parse JSON - do it manually if Content-Type is JSON
-            $contentType = $request->getHeaderLine('Content-Type');
-
-            if (strpos($contentType, 'application/json') !== false) {
-                // Get raw body as string
-                $bodyStream = $request->getBody();
-
-                // Try to rewind if seekable
-                try {
-                    if ($bodyStream->isSeekable()) {
-                        $bodyStream->rewind();
-                    }
-                } catch (\Exception $e) {
-                    // Ignore rewind failures - stream might not be seekable
-                }
-
-                $rawBody = $bodyStream->__toString();
-
-                if ($rawBody !== '' && $rawBody !== '{}' && $rawBody !== 'null') {
-                    $jsonData = json_decode($rawBody, true);
-                    if (is_array($jsonData) && $jsonData !== []) {
-                        $data = array_merge($data, $jsonData);
-                    }
-                }
-            }
+            $decoded = $this->decodeJsonBody($request);
+            $this->assertFiniteNumbers($decoded);
+            $data = array_merge($data, $decoded);
         }
-
-        // Merge route attributes (highest priority - e.g., {id} from route)
-        $attributes = $request->getAttributes();
 
         // Exclude known PSR-7 and framework internal attributes
         $excludedAttributes = [
@@ -178,15 +184,112 @@ final readonly class RequestDtoMapper implements RequestDtoMapperInterface
             'route',
         ];
 
-        foreach ($attributes as $key => $value) {
-            // Skip internal PSR-7 attributes and non-scalar values
-            if (in_array($key, $excludedAttributes, true) || !is_scalar($value)) {
+        // Merge route and middleware attributes last: they always win. An
+        // excluded attribute is not mapped, and its key is not taken from the
+        // client either, so a client cannot fill a parameter that shares a
+        // name with a framework attribute the request carries.
+        foreach ($request->getAttributes() as $key => $value) {
+            if (in_array($key, $excludedAttributes, true)) {
+                unset($data[$key]);
                 continue;
             }
             $data[$key] = $value;
         }
 
+        /** @var array<string, mixed> $data */
         return $data;
+    }
+
+    /**
+     * Types (as PHP's TypeError messages name them: get_debug_type(), but
+     * "true"/"false" for bools) of the request values that reach
+     * parameters without a type or typed mixed: only these can be of a type the
+     * DTO did not declare
+     *
+     * @param array<ReflectionParameter> $parameters
+     * @param array<int, mixed> $args
+     * @param array<string, mixed> $requestData
+     * @return list<string>
+     */
+    private function looseInputTypes(array $parameters, array $args, array $requestData): array
+    {
+        $types = [];
+
+        foreach (array_values($parameters) as $index => $parameter) {
+            $type = $parameter->getType();
+            $isLoose = $type === null || ($type instanceof ReflectionNamedType && $type->getName() === 'mixed');
+
+            if ($isLoose && array_key_exists($parameter->getName(), $requestData) && array_key_exists($index, $args)) {
+                // PHP names a bool in a TypeError by its value ("true given")
+                $value = $args[$index];
+                $types[] = is_bool($value) ? ($value ? 'true' : 'false') : get_debug_type($value);
+            }
+        }
+
+        return $types;
+    }
+
+    /**
+     * Whether PHP rejected a value of a type that the client sent to a loose parameter
+     *
+     * Matches PHP's argument check message ("... must be of type string, array
+     * given"); the type named as given must be one of $looseInputTypes.
+     *
+     * @param list<string> $looseInputTypes
+     */
+    private static function isCausedByLooseInput(TypeError $error, array $looseInputTypes): bool
+    {
+        if (preg_match('/must be of type [^,]+, (\S+) given(?:,|$)/', $error->getMessage(), $matches) !== 1) {
+            return false;
+        }
+
+        return in_array($matches[1], $looseInputTypes, true);
+    }
+
+    /**
+     * Reject INF and NAN anywhere in body data: JSON numbers such as 1e400
+     * decode to INF and would otherwise reach mixed, float and int|float
+     * parameters
+     *
+     * @param array<mixed> $data
+     * @throws MappingException
+     */
+    private function assertFiniteNumbers(array $data): void
+    {
+        foreach ($data as $value) {
+            if (is_float($value) && ! is_finite($value)) {
+                throw MappingException::nonFiniteNumber();
+            }
+
+            if (is_array($value)) {
+                $this->assertFiniteNumbers($value);
+            }
+        }
+    }
+
+    /**
+     * Decode a JSON request body; an empty body counts as no data
+     *
+     * @return array<mixed>
+     * @throws MappingException When the body is not valid JSON
+     */
+    private function decodeJsonBody(ServerRequestInterface $request): array
+    {
+        // PSR-7 requires __toString() to seek to the start before reading
+        $rawBody = (string) $request->getBody();
+
+        if (trim($rawBody) === '') {
+            return [];
+        }
+
+        try {
+            $decoded = json_decode($rawBody, true, 512, JSON_THROW_ON_ERROR);
+        } catch (JsonException $e) {
+            throw MappingException::malformedJson($e);
+        }
+
+        // A top-level scalar or null carries no named values
+        return is_array($decoded) ? $decoded : [];
     }
 
     /**
@@ -196,6 +299,7 @@ final readonly class RequestDtoMapper implements RequestDtoMapperInterface
      * @param array<string, mixed> $requestData
      * @return array<int, mixed>
      * @throws MappingException
+     * @throws CastException
      * @throws \ReflectionException
      */
     private function mapConstructorParameters(

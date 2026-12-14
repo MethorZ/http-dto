@@ -1,5 +1,40 @@
 # Upgrade Guide
 
+## Upgrading from v3.x to v4.0
+
+Version 4.0 requires PHP `~8.4.28 || ~8.5.13 || ~8.6.0` (8.4.28 and 8.5.13 are security releases; PHP 8.6 is now supported).
+
+Version 4.0 fixes security issues in request mapping. Code that calls the package does not change, but requests that 3.x accepted can now fail mapping with a `MappingException` (HTTP 400 with the Mezzio default error handler). The full list is in the CHANGELOG under "Security".
+
+| Input | 3.x | 4.0 |
+|---|---|---|
+| Client sends `userId` while the route/auth attribute `userId` is `null`, an object or an array | client value used | attribute used |
+| `"false"`, `"no"`, `2`, `[]` for `bool` | `true` / `true` / `true` / `false` | `MappingException` |
+| `"1"`, `"0"`, `"true"`, `"false"`, `1`, `0` for `bool` | `true` / `false` | unchanged |
+| `"1e999"` for `float` | `INF` | `MappingException` |
+| `true`, `1.5` for `string` | `"1"` / `"1.5"` | `MappingException` |
+| `null` for non-nullable `string`, `float`, `bool` | `""` / `0.0` / `false` | `MappingException` |
+| `""`, `"tomorrow"`, `"2026-02-30"` for `DateTimeImmutable` | now / tomorrow / 2026-03-02 | `MappingException` |
+| Nested DTO key sent as `null` (parameter has a default) | default | `null` if nullable, else `MappingException` |
+| Nested DTO key absent, nullable parameter without default | `MappingException` | `null` |
+| Malformed JSON body with `Content-Type: application/json` | treated as no data | `MappingException` |
+| `1e400` anywhere in the body (JSON or parsed body) | `INF` | `MappingException` |
+| `{"datetime": "+1 day"}` for a `?DateTime` (mutable) parameter or a class extending a built-in class | object built | `MappingException` |
+| Client `route` / `handler` while the request carries that attribute | client value used | parameter default |
+| `@param list<Item> \| null $items`, unreadable `@param` naming `$items`, several unnamed constructor `@var` tags | items unchecked | checked, or `MappingException` |
+| `TypeError` from a constraint validator given the client's value of a top-level untyped or `mixed` parameter | HTTP 500 | `MappingException` (HTTP 400); other `TypeError`s (nested DTOs, collection items, array elements) still propagate |
+| Raw arrays or wrong scalars in `array<ItemDto>`, `list<int>`, `array<string>` | passed through | cast or `MappingException` |
+
+**What to do:**
+
+- Send JSON booleans, numbers and ISO-8601 dates (or integer Unix timestamps as JSON numbers); query strings keep working with `"1"`, `"0"`, `"true"`, `"false"` and numeric strings.
+- Declare optional fields as nullable (`?string`, `?bool`) or give them a default and leave the key out.
+- Use `DateTimeImmutable` (or `DateTimeInterface`) instead of mutable `DateTime` or your own date subclass for date parameters.
+- Do not name DTO parameters after framework attributes (`route`, `handler`, `middleware`) when your requests carry them.
+- Type every `array` DTO parameter with a supported `@param` tag (`array<T>`, `list<T>`, `T[]`, ...). Item types the caster cannot check fail mapping.
+- Custom error handlers: send `MappingException::getClientMessage()` to the client, not `getMessage()`, and log the exception for the details.
+- Code that read the DTO class or the `TypeError` text from `getMessage()` of `instantiationFailed()` or `missingRequiredParameter()`: use `getDtoClass()` and `getPrevious()`.
+
 ## Upgrading from v2.x to v3.0
 
 Version 3.0 introduces a **breaking change** in request mapping: `int` parameters accept only values that are exact integers. Code that calls the package does not change; requests that v2 accepted can now fail.

@@ -9,10 +9,11 @@ use ReflectionEnum;
 use ReflectionNamedType;
 use ReflectionParameter;
 use Throwable;
-use UnitEnum;
 
+use function enum_exists;
 use function is_int;
 use function is_string;
+use function is_subclass_of;
 
 /**
  * Casts values to PHP 8.1+ backed enums
@@ -23,6 +24,47 @@ use function is_string;
  */
 final readonly class EnumCaster implements CasterInterface
 {
+    /**
+     * Cast a value to a case of a backed enum
+     *
+     * An int-backed enum takes ints and integer strings ("2", as a query string
+     * delivers it), checked by ScalarCaster::castToInt(). A string-backed enum
+     * takes strings and ints. A case of the enum is returned as-is. Everything
+     * else, a value that is no case, a case of another enum and a unit enum
+     * throw a CastException.
+     *
+     * @param class-string $enumClass
+     * @throws CastException
+     */
+    public static function castToEnum(mixed $value, string $enumClass): BackedEnum
+    {
+        if (! is_subclass_of($enumClass, BackedEnum::class)) {
+            throw CastException::unsupportedType($enumClass);
+        }
+
+        if ($value instanceof $enumClass) {
+            return $value;
+        }
+
+        $cases = $enumClass::cases();
+
+        if ($cases === []) {
+            throw CastException::invalidValue($enumClass, $value, 'The enum has no cases');
+        }
+
+        $backingValue = is_int($cases[0]->value)
+            ? self::intBackingValue($value, $enumClass)
+            : self::stringBackingValue($value, $enumClass);
+
+        $case = $enumClass::tryFrom($backingValue);
+
+        if ($case === null) {
+            throw CastException::invalidValue($enumClass, $value, 'Value is not a case of the enum');
+        }
+
+        return $case;
+    }
+
     public function cast(mixed $value, ReflectionParameter $parameter): mixed
     {
         $type = $parameter->getType();
@@ -31,51 +73,17 @@ final readonly class EnumCaster implements CasterInterface
             throw CastException::unsupportedType('Non-named enum type');
         }
 
-        $enumClass = $type->getName();
-
-        // Already an enum instance
-        if ($value instanceof $enumClass) {
-            return $value;
-        }
-
-        // Null handling
         if ($value === null && $type->allowsNull()) {
             return null;
         }
 
-        // Verify enum exists
+        $enumClass = $type->getName();
+
         if (! enum_exists($enumClass)) {
             throw CastException::unsupportedType($enumClass);
         }
 
-        try {
-            /** @var class-string<UnitEnum> $enumClass */
-            $reflection = new ReflectionEnum($enumClass);
-
-            // Only backed enums are supported for casting
-            if (! $reflection->isBacked()) {
-                throw CastException::invalidValue(
-                    $enumClass,
-                    $value,
-                    'Only backed enums can be cast from values',
-                );
-            }
-
-            // Cast from int or string
-            if (is_int($value) || is_string($value)) {
-                /** @var BackedEnum $enumClass */
-                return $enumClass::from($value);
-            }
-
-            throw CastException::invalidValue(
-                $enumClass,
-                $value,
-                'Expected string or int for backed enum',
-            );
-        } catch (Throwable $e) {
-            $typeName = is_string($enumClass) ? $enumClass : get_class($enumClass);
-            throw CastException::castFailed($typeName, $value, $e);
-        }
+        return self::castToEnum($value, $enumClass);
     }
 
     public function supports(ReflectionParameter $parameter): bool
@@ -100,5 +108,29 @@ final readonly class EnumCaster implements CasterInterface
         } catch (Throwable) {
             return false;
         }
+    }
+
+    /**
+     * @throws CastException
+     */
+    private static function intBackingValue(mixed $value, string $enumClass): int
+    {
+        if (! is_int($value) && ! is_string($value)) {
+            throw CastException::invalidValue($enumClass, $value, 'Expected an int or integer string');
+        }
+
+        return ScalarCaster::castToInt($value);
+    }
+
+    /**
+     * @throws CastException
+     */
+    private static function stringBackingValue(mixed $value, string $enumClass): string
+    {
+        if (! is_int($value) && ! is_string($value)) {
+            throw CastException::invalidValue($enumClass, $value, 'Expected a string');
+        }
+
+        return (string) $value;
     }
 }

@@ -4,7 +4,12 @@
 
 | Version | Supported          |
 | ------- | ------------------ |
-| 1.x     | :white_check_mark: |
+| 4.x     | :white_check_mark: |
+| 3.x     | :x:                |
+| 2.x     | :x:                |
+| 1.x     | :x:                |
+
+Security fixes are released for the latest 4.x version only. 3.x receives no further releases: its request-mapping fixes need the behaviour changes of 4.0 (see [UPGRADE.md](UPGRADE.md)).
 
 ## Reporting a Vulnerability
 

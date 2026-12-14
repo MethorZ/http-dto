@@ -9,12 +9,16 @@ use ReflectionParameter;
 
 use function filter_var;
 use function floor;
+use function in_array;
+use function is_bool;
 use function is_finite;
 use function is_float;
 use function is_int;
 use function is_numeric;
+use function is_string;
 use function ltrim;
 use function preg_match;
+use function strtolower;
 use function trim;
 
 use const FILTER_VALIDATE_INT;
@@ -22,9 +26,12 @@ use const PHP_INT_MAX;
 use const PHP_INT_MIN;
 
 /**
- * Casts scalar types: string, int, float, bool, array
+ * Casts scalar types: string, int, float, bool
  *
- * This is the default caster that handles basic PHP scalar types.
+ * This is the default caster that handles basic PHP scalar types. Every cast
+ * is strict: it converts the forms a query string or form body produces
+ * ("1", "0", "true", "false", numeric strings) and throws a CastException for
+ * every other value instead of passing it on or converting it lossily.
  */
 final readonly class ScalarCaster implements CasterInterface
 {
@@ -74,6 +81,113 @@ final readonly class ScalarCaster implements CasterInterface
         return $int;
     }
 
+    /**
+     * Cast a value to string
+     *
+     * Accepts strings and ints ("42" from 42). Throws for null, bool, float,
+     * arrays and objects: (string) would turn false into "", true into "1",
+     * floats into a locale-independent but lossy text and arrays into an error.
+     *
+     * @throws CastException
+     */
+    public static function castToString(mixed $value): string
+    {
+        if (is_string($value)) {
+            return $value;
+        }
+
+        if (is_int($value)) {
+            return (string) $value;
+        }
+
+        throw CastException::invalidValue('string', $value, 'Value is not a string');
+    }
+
+    /**
+     * Cast a value to a finite float
+     *
+     * Accepts ints, finite floats and numeric strings ("12.34", "1e3", " 3 ")
+     * whose value is finite. Throws for INF, NAN, strings that overflow to
+     * INF ("1e999"), null, bool, empty and non-numeric strings, arrays and objects.
+     *
+     * @throws CastException
+     */
+    public static function castToFloat(mixed $value): float
+    {
+        if (is_int($value)) {
+            return (float) $value;
+        }
+
+        if (! is_float($value) && ! (is_string($value) && is_numeric($value))) {
+            throw CastException::invalidValue('float', $value, 'Value is not a number');
+        }
+
+        $float = (float) $value;
+
+        if (! is_finite($float)) {
+            throw CastException::invalidValue('float', $value, 'Value is not a finite number');
+        }
+
+        return $float;
+    }
+
+    /**
+     * Cast a value to bool
+     *
+     * Accepts bool, the ints 0 and 1 and the strings "1", "0", "true" and
+     * "false" (case-insensitive). Throws for everything else, including null,
+     * "", "yes", "no", other numbers and arrays: (bool) would turn "false" and
+     * any non-empty array into true.
+     *
+     * @throws CastException
+     */
+    public static function castToBool(mixed $value): bool
+    {
+        if (is_bool($value)) {
+            return $value;
+        }
+
+        if ($value === 1 || $value === 0) {
+            return $value === 1;
+        }
+
+        if (is_string($value)) {
+            $normalised = strtolower($value);
+
+            if (in_array($normalised, ['1', 'true'], true)) {
+                return true;
+            }
+
+            if (in_array($normalised, ['0', 'false'], true)) {
+                return false;
+            }
+        }
+
+        throw CastException::invalidValue('bool', $value, 'Value is not a boolean');
+    }
+
+    /**
+     * Cast a value to a scalar type name: string, int, float, bool or mixed
+     *
+     * Callers handle null for a nullable type before calling this method.
+     *
+     * @throws CastException
+     */
+    public static function castToType(mixed $value, string $typeName): mixed
+    {
+        return match ($typeName) {
+            'string' => self::castToString($value),
+            'int' => self::castToInt($value),
+            'float' => self::castToFloat($value),
+            'bool' => self::castToBool($value),
+            'mixed' => $value,
+            default => throw CastException::unsupportedType($typeName),
+        };
+    }
+
+    /**
+     * @throws CastException
+     */
     public function cast(mixed $value, ReflectionParameter $parameter): mixed
     {
         $type = $parameter->getType();
@@ -90,8 +204,7 @@ final readonly class ScalarCaster implements CasterInterface
             return null;
         }
 
-        // Cast to appropriate scalar type
-        return $this->castToScalarType($value, $typeName);
+        return self::castToType($value, $typeName);
     }
 
     public function supports(ReflectionParameter $parameter): bool
@@ -106,49 +219,6 @@ final readonly class ScalarCaster implements CasterInterface
 
         // Note: 'array' removed - arrays should be handled by CollectionCaster
         return in_array($typeName, ['string', 'int', 'float', 'bool', 'mixed'], true);
-    }
-
-    /**
-     * Cast value to the specified scalar type
-     *
-     * @throws CastException
-     */
-    private function castToScalarType(mixed $value, string $typeName): mixed
-    {
-        return match ($typeName) {
-            'string' => $this->toScalarString($value),
-            'int' => $this->toInt($value),
-            'float' => $this->toFloat($value),
-            'bool' => (bool) $value,
-            'mixed' => $value,
-            default => $value,
-        };
-    }
-
-    /**
-     * Cast value to string if possible
-     */
-    private function toScalarString(mixed $value): mixed
-    {
-        return is_scalar($value) || $value === null ? (string) $value : $value;
-    }
-
-    /**
-     * Cast value to int if it represents an integer exactly
-     *
-     * @throws CastException
-     */
-    private function toInt(mixed $value): int
-    {
-        return self::castToInt($value);
-    }
-
-    /**
-     * Cast value to float if possible
-     */
-    private function toFloat(mixed $value): mixed
-    {
-        return is_numeric($value) || $value === null ? (float) $value : $value;
     }
 
     private static function wholeFloatToInt(float $value): ?int

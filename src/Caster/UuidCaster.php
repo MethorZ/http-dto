@@ -22,33 +22,37 @@ use function is_string;
  */
 final readonly class UuidCaster implements CasterInterface
 {
-    public function cast(mixed $value, ReflectionParameter $parameter): mixed
+    /**
+     * @throws CastException
+     */
+    public static function castToUuid(mixed $value): UuidInterface
     {
-        // Already a UUID instance
         if ($value instanceof UuidInterface) {
             return $value;
         }
 
-        // Null handling
+        if (! is_string($value)) {
+            throw CastException::invalidValue('UuidInterface', $value, 'Expected valid UUID string');
+        }
+
+        try {
+            return Uuid::fromString($value);
+        } catch (Throwable $e) {
+            throw CastException::castFailed('UuidInterface', $value, $e);
+        }
+    }
+
+    /**
+     * @throws CastException
+     */
+    public function cast(mixed $value, ReflectionParameter $parameter): mixed
+    {
         $type = $parameter->getType();
         if ($value === null && $type instanceof ReflectionNamedType && $type->allowsNull()) {
             return null;
         }
 
-        // Cast from string
-        if (is_string($value)) {
-            try {
-                return Uuid::fromString($value);
-            } catch (Throwable $e) {
-                throw CastException::castFailed('UuidInterface', $value, $e);
-            }
-        }
-
-        throw CastException::invalidValue(
-            'UuidInterface',
-            $value,
-            'Expected valid UUID string',
-        );
+        return self::castToUuid($value);
     }
 
     public function supports(ReflectionParameter $parameter): bool

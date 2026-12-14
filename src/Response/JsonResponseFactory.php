@@ -28,7 +28,7 @@ use const JSON_UNESCAPED_SLASHES;
  */
 final readonly class JsonResponseFactory
 {
-    private const DEFAULT_JSON_FLAGS = JSON_HEX_TAG
+    public const int DEFAULT_JSON_FLAGS = JSON_HEX_TAG
         | JSON_HEX_APOS
         | JSON_HEX_AMP
         | JSON_HEX_QUOT

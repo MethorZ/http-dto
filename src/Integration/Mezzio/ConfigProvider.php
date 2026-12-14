@@ -21,6 +21,13 @@ use Psr\Http\Message\StreamFactoryInterface;
 use Symfony\Component\Validator\Validation;
 use Symfony\Component\Validator\Validator\ValidatorInterface as SymfonyValidatorInterface;
 
+use function error_log;
+use function implode;
+use function preg_replace;
+use function sprintf;
+
+use const JSON_INVALID_UTF8_SUBSTITUTE;
+
 /**
  * Mezzio configuration provider for the http-dto package
  *
@@ -44,7 +51,8 @@ use Symfony\Component\Validator\Validator\ValidatorInterface as SymfonyValidator
  * ```php
  * 'factories' => [
  *     'dto.error_handler' => fn() => function ($exception) {
- *         return new JsonResponse(['error' => $exception->getMessage()], 400);
+ *         // getClientMessage(): getMessage() can name classes and PHP errors
+ *         return new JsonResponse(['error' => $exception->getClientMessage()], 400);
  *     },
  * ],
  * ```
@@ -110,7 +118,10 @@ final class ConfigProvider
                     return new JsonResponseFactory($responseFactory, $streamFactory);
                 },
 
-                // Default error handler - returns RFC 7807-style JSON error response
+                // Default error handler - returns RFC 7807-style JSON error response.
+                // A mapping failure shows the client only generic or parameter-only
+                // text (MappingException::getClientMessage()); its cause, with DTO
+                // class and TypeError text, goes to the PHP error log.
                 'dto.error_handler' => static function (
                     ContainerInterface $container,
                 ): callable {
@@ -120,13 +131,19 @@ final class ConfigProvider
                     return static function (
                         ValidationException|MappingException $exception,
                     ) use ($jsonResponseFactory): ResponseInterface {
+                        if ($exception instanceof MappingException) {
+                            self::logMappingFailure($exception);
+                        }
+
                         $data = [
                             'type' => 'about:blank',
                             'title' => $exception instanceof ValidationException
                                 ? 'Validation Failed'
                                 : 'Bad Request',
                             'status' => 400,
-                            'detail' => $exception->getMessage(),
+                            'detail' => $exception instanceof MappingException
+                                ? $exception->getClientMessage()
+                                : $exception->getMessage(),
                         ];
 
                         // Add validation errors if available
@@ -134,7 +151,13 @@ final class ConfigProvider
                             $data['errors'] = $exception->getErrors();
                         }
 
-                        return $jsonResponseFactory->create($data, 400);
+                        // Client-supplied keys and values may be invalid UTF-8
+                        return $jsonResponseFactory->create(
+                            $data,
+                            400,
+                            [],
+                            JsonResponseFactory::DEFAULT_JSON_FLAGS | JSON_INVALID_UTF8_SUBSTITUTE,
+                        );
                     };
                 },
 
@@ -194,5 +217,28 @@ final class ConfigProvider
                     ->getValidator();
             },
         ];
+    }
+
+    /**
+     * Log the cause chain of a mapping failure: exception classes and messages,
+     * with control characters replaced so client input cannot forge log lines
+     */
+    private static function logMappingFailure(MappingException $exception): void
+    {
+        $parts = [];
+
+        for ($current = $exception; $current !== null; $current = $current->getPrevious()) {
+            $parts[] = $current::class . ': ' . $current->getMessage();
+        }
+
+        error_log((string) preg_replace(
+            '/[\x00-\x1F\x7F]/',
+            '?',
+            sprintf(
+                'DTO mapping failed for "%s": %s',
+                $exception->getDtoClass() ?? 'unknown',
+                implode(' <- ', $parts),
+            ),
+        ));
     }
 }

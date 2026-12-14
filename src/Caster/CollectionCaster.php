@@ -4,25 +4,47 @@ declare(strict_types=1);
 
 namespace MethorZ\Dto\Caster;
 
+use DateTimeImmutable;
+use DateTimeInterface;
+use MethorZ\Dto\Caster\Collection\DocType;
+use MethorZ\Dto\Caster\Collection\ParameterDocType;
+use Ramsey\Uuid\Uuid;
+use Ramsey\Uuid\UuidInterface;
 use ReflectionNamedType;
 use ReflectionParameter;
 use Throwable;
 
+use function array_is_list;
+use function class_exists;
+use function enum_exists;
 use function is_array;
-use function preg_match;
+use function is_int;
+use function is_string;
+use function sprintf;
 
 /**
- * Casts arrays of objects using PHPDoc type hints
+ * Casts array parameters using their PHPDoc collection type and checks every item
  *
- * Supports collection notation in PHPDoc:
- * - `@var array<Item>`
- * - `@var array<int, Item>`
- * - `@var Item[]`
+ * Supported notations (in @param, @phpstan-param, @psalm-param, or @var on a
+ * promoted property):
+ * - `array<Item>`, `array<int, Item>`, `array<string, Item>`, `Item[]`
+ * - `list<Item>`, `non-empty-array<Item>`, `non-empty-list<Item>`
+ * - nested collections (`list<list<int>>`) and nullable items (`array<?int>`)
+ * - item types: int, string, float, bool, mixed, backed enums,
+ *   DateTimeImmutable/DateTimeInterface, UuidInterface and DTO classes
+ *
+ * Class names resolve like PHP code does: against the "use" imports and the
+ * namespace of the file that declares the parameter.
+ *
+ * Every item is cast strictly; an item of the wrong type throws a
+ * CastException naming its key (e.g. "items[2]"). A collection type that
+ * cannot be checked (an unknown class, a union of two types) throws as well
+ * instead of letting unchecked values through.
  *
  * Example:
  * ```php
  * public function __construct(
- *     /** @var array<OrderItem> *\/
+ *     /** @var list<OrderItem> *\/
  *     public array $items,
  * ) {}
  * ```
@@ -35,339 +57,149 @@ final readonly class CollectionCaster implements CasterInterface
     ) {
     }
 
+    /**
+     * @throws CastException
+     */
     public function cast(mixed $value, ReflectionParameter $parameter): mixed
     {
-        // Must be an array
-        if (! is_array($value)) {
-            throw CastException::invalidValue(
-                'array',
-                $value,
-                'Expected array for collection',
-            );
-        }
-
-        // Null handling (empty array)
         $type = $parameter->getType();
-        if (empty($value) && $type instanceof ReflectionNamedType && $type->allowsNull()) {
-            return [];
+
+        if ($value === null && $type !== null && $type->allowsNull()) {
+            return null;
         }
 
-        // Extract item type from PHPDoc
-        $itemType = $this->extractItemType($parameter);
+        $docType = ParameterDocType::forParameter($parameter) ?? DocType::collection(DocType::scalar('mixed'));
+        $invalidReason = $docType->invalidReason();
 
-        if ($itemType === null) {
-            // No type information, return as-is
-            return $value;
+        if ($invalidReason !== null) {
+            throw CastException::unsupportedType($invalidReason);
         }
 
-        // Cast each item in the collection, keeping the keys
-        $items = [];
-
-        foreach ($value as $key => $item) {
-            try {
-                $items[$key] = $this->castItem($item, $itemType);
-            } catch (CastException $e) {
-                throw CastException::forParameter(sprintf('[%s]', $key), $e);
-            } catch (Throwable $e) {
-                throw CastException::castFailed("array<{$itemType}>", $value, $e);
-            }
+        if (! $docType->isCollection()) {
+            throw CastException::unsupportedType(sprintf('"%s" is not a collection type', $docType->name));
         }
 
-        return $items;
+        return $this->castValue($value, $docType);
     }
 
     public function supports(ReflectionParameter $parameter): bool
     {
         $type = $parameter->getType();
 
-        // Must be array type
         if (! $type instanceof ReflectionNamedType || $type->getName() !== 'array') {
             return false;
         }
 
-        // Must have PHPDoc with collection type
-        return $this->extractItemType($parameter) !== null;
+        return ParameterDocType::forParameter($parameter) !== null;
     }
 
     /**
-     * Extract item type from PHPDoc annotation
-     *
-     * Supports:
-     * - `@param array<ItemType> $name`
-     * - `@param array<int, ItemType> $name`
-     * - `@param ItemType[] $name`
-     * - `@var array<ItemType>`
-     * - `@var ItemType[]`
+     * @throws CastException
      */
-    private function extractItemType(ReflectionParameter $parameter): ?string
+    private function castValue(mixed $value, DocType $type): mixed
     {
-        $function = $parameter->getDeclaringFunction();
-        $docComment = $function->getDocComment();
-        if ($docComment === false) {
+        if ($value === null && $type->nullable) {
             return null;
         }
 
-        $paramName = $parameter->getName();
-
-        // Pattern 1: @param array<int|string|mixed, Type> $paramName
-        // Matches namespace paths like \Vendor\Package\Class or Vendor\Package\Class
-        $pattern1 = '/@param\s+array<(?:int|string|mixed),\s*\\\\?([a-zA-Z_][a-zA-Z0-9_\\\\]*)>\s+\$'
-            . preg_quote($paramName, '/') . '/';
-        if (preg_match($pattern1, $docComment, $matches) === 1) {
-            return ltrim($matches[1], '\\');
-        }
-
-        // Pattern 2: @param array<Type> $paramName
-        $pattern2 = '/@param\s+array<\\\\?([a-zA-Z_][a-zA-Z0-9_\\\\]*)>\s+\$' . preg_quote($paramName, '/') . '/';
-        if (preg_match($pattern2, $docComment, $matches) === 1) {
-            return ltrim($matches[1], '\\');
-        }
-
-        // Pattern 3: @param Type[] $paramName
-        $pattern3 = '/@param\s+\\\\?([a-zA-Z_][a-zA-Z0-9_\\\\]*)\[\]\s+\$' . preg_quote($paramName, '/') . '/';
-        if (preg_match($pattern3, $docComment, $matches) === 1) {
-            return ltrim($matches[1], '\\');
-        }
-
-        // Fallback: Try @var patterns (for properties or contexts without @param)
-        // Pattern 4: @var array<int|string|mixed, Type>
-        $pattern4 = '/@var\s+array<(?:int|string|mixed),\s*\\\\?([a-zA-Z_][a-zA-Z0-9_\\\\]*)>/';
-        if (preg_match($pattern4, $docComment, $matches) === 1) {
-            return ltrim($matches[1], '\\');
-        }
-
-        // Pattern 5: @var array<Type>
-        $pattern5 = '/@var\s+array<\\\\?([a-zA-Z_][a-zA-Z0-9_\\\\]*)>/';
-        if (preg_match($pattern5, $docComment, $matches) === 1) {
-            return ltrim($matches[1], '\\');
-        }
-
-        // Pattern 6: @var Type[]
-        $pattern6 = '/@var\s+\\\\?([a-zA-Z_][a-zA-Z0-9_\\\\]*)\[\]/';
-        if (preg_match($pattern6, $docComment, $matches) === 1) {
-            return ltrim($matches[1], '\\');
-        }
-
-        return null;
-    }
-
-    /**
-     * Cast a single item in the collection
-     *
-     * @throws CastException
-     */
-    private function castItem(mixed $item, string $itemType): mixed
-    {
-        // If item is already the correct type, return as-is
-        if (is_object($item) && $item instanceof $itemType) {
-            return $item;
-        }
-
-        // If item type is a class and item is an array, cast to DTO
-        if (class_exists($itemType) && is_array($item)) {
-            /** @var array<string, mixed> $item */
-            return $this->castItemToDto($item, $itemType);
-        }
-
-        // Handle Enums
-        if (enum_exists($itemType)) {
-            return EnumCaster::castToEnum($item, $itemType);
-        }
-
-        // Scalar types - basic casting
-        return $this->castScalar($item, $itemType);
-    }
-
-    /**
-     * Cast an array item to a DTO
-     *
-     * @param array<string, mixed> $item
-     * @param class-string $itemType
-     * @throws CastException
-     * @throws \ReflectionException
-     */
-    private function castItemToDto(array $item, string $itemType): object
-    {
-        // Use DtoCaster directly if available for full pipeline support
-        if ($this->dtoCaster !== null) {
-            return $this->dtoCaster->instantiateDto($itemType, $item);
-        }
-
-        // Fallback to basic instantiation
-        return $this->castToDto($item, $itemType);
-    }
-
-    /**
-     * Cast array to DTO using DtoCaster logic
-     *
-     * @param array<string, mixed> $data
-     * @param class-string $dtoClass
-     * @throws CastException
-     * @throws \ReflectionException
-     */
-    private function castToDto(array $data, string $dtoClass): object
-    {
-        $reflection = new \ReflectionClass($dtoClass);
-        $constructor = $reflection->getConstructor();
-
-        if ($constructor === null) {
-            throw CastException::invalidValue(
-                $dtoClass,
-                $data,
-                'DTO must have a constructor',
-            );
-        }
-
-        $args = [];
-
-        foreach ($constructor->getParameters() as $param) {
-            $paramName = $param->getName();
-
-            if (! isset($data[$paramName])) {
-                if ($param->isDefaultValueAvailable()) {
-                    $args[] = $param->getDefaultValue();
-                    continue;
-                }
-
-                throw CastException::invalidValue(
-                    $dtoClass,
-                    $data,
-                    sprintf('Missing required parameter: %s', $paramName),
-                );
-            }
-
-            try {
-                $args[] = $this->castParameterValue($data[$paramName], $param);
-            } catch (CastException $e) {
-                throw CastException::forParameter($paramName, $e);
-            }
-        }
-
-        return $reflection->newInstanceArgs($args);
-    }
-
-    /**
-     * Cast parameter value - uses registry if available for proper nesting
-     *
-     * @throws CastException
-     */
-    private function castParameterValue(mixed $value, \ReflectionParameter $param): mixed
-    {
-        // Use registry for proper casting if available
-        $registryCasted = $this->tryCastViaRegistry($value, $param);
-
-        if ($registryCasted !== null) {
-            return $registryCasted;
-        }
-
-        // Fallback to basic handling
-        $type = $param->getType();
-
-        if (! $type instanceof ReflectionNamedType) {
-            return $value;
-        }
-
-        $typeName = $type->getName();
-
-        // Handle nested DTOs (non-array)
-        if (class_exists($typeName) && is_array($value)) {
-            return $this->castToDto($value, $typeName);
-        }
-
-        // Handle array parameters - check if it's a typed collection
-        if ($typeName === 'array' && is_array($value)) {
-            return $this->castTypedArray($value, $param);
-        }
-
-        // Basic scalar casting
-        return $this->castScalar($value, $typeName);
-    }
-
-    /**
-     * Try to cast value using the registry
-     *
-     * @return mixed|null Returns null if registry couldn't cast, otherwise the casted value
-     * @throws CastException
-     */
-    private function tryCastViaRegistry(mixed $value, \ReflectionParameter $param): mixed
-    {
-        if ($this->registry === null) {
-            return null;
-        }
-
-        $caster = $this->registry->resolve($param);
-
-        if ($caster !== null && ! $caster instanceof self) {
-            return $caster->cast($value, $param);
-        }
-
-        return null;
-    }
-
-    /**
-     * Cast a typed array parameter
-     *
-     * @param array<mixed> $value
-     * @return array<mixed>
-     * @throws CastException
-     * @throws \ReflectionException
-     */
-    private function castTypedArray(array $value, \ReflectionParameter $param): array
-    {
-        $itemType = $this->extractItemType($param);
-
-        // If we have type information and it's a class, cast each item
-        if ($itemType !== null && class_exists($itemType)) {
-            return array_map(
-                fn (mixed $item): mixed => is_array($item)
-                    ? $this->castToDto($item, $itemType)
-                    : $item,
-                $value,
-            );
-        }
-
-        return $value;
-    }
-
-    /**
-     * Cast value to scalar type
-     *
-     * @throws CastException
-     */
-    private function castScalar(mixed $value, string $typeName): mixed
-    {
-        return match ($typeName) {
-            'string' => $this->toScalarString($value),
-            'int' => $this->toInt($value),
-            'float' => $this->toFloat($value),
-            'bool' => (bool) $value,
-            default => $value,
+        return match ($type->kind) {
+            DocType::COLLECTION => $this->castCollection($value, $type),
+            DocType::SHAPE => is_array($value)
+                ? $value
+                : throw CastException::invalidValue('array', $value, 'Expected array'),
+            DocType::CLASS_TYPE => $this->castObject($value, $type->name),
+            DocType::SCALAR => $this->castScalar($value, $type->name),
+            default => throw CastException::unsupportedType($type->name),
         };
     }
 
     /**
-     * Cast value to string if possible
-     */
-    private function toScalarString(mixed $value): mixed
-    {
-        return is_scalar($value) || $value === null ? (string) $value : $value;
-    }
-
-    /**
-     * Cast value to int if it represents an integer exactly
-     *
+     * @return array<mixed>
      * @throws CastException
      */
-    private function toInt(mixed $value): int
+    private function castCollection(mixed $value, DocType $type): array
     {
-        return ScalarCaster::castToInt($value);
+        if (! is_array($value)) {
+            throw CastException::invalidValue('array', $value, 'Expected array for collection');
+        }
+
+        if ($type->list && ! array_is_list($value)) {
+            throw CastException::invalidValue('list', $value, 'Expected a list (keys 0, 1, 2, ...)');
+        }
+
+        if ($type->nonEmpty && $value === []) {
+            throw CastException::invalidValue('non-empty-array', $value, 'Expected a non-empty array');
+        }
+
+        $item = $type->item ?? DocType::scalar('mixed');
+        $items = [];
+
+        foreach ($value as $key => $itemValue) {
+            try {
+                if ($type->keyType === 'int' && ! is_int($key)) {
+                    throw CastException::invalidValue('int', $key, 'Expected an integer key');
+                }
+
+                $items[$key] = $this->castValue($itemValue, $item);
+            } catch (CastException $e) {
+                throw CastException::forParameter(sprintf('[%s]', $key), $e);
+            }
+        }
+
+        return $items;
     }
 
     /**
-     * Cast value to float if possible
+     * @throws CastException
      */
-    private function toFloat(mixed $value): mixed
+    private function castObject(mixed $value, string $className): object
     {
-        return is_numeric($value) || $value === null ? (float) $value : $value;
+        if ($value instanceof $className) {
+            return $value;
+        }
+
+        if (enum_exists($className)) {
+            return EnumCaster::castToEnum($value, $className);
+        }
+
+        if ($className === DateTimeImmutable::class || $className === DateTimeInterface::class) {
+            return DateTimeCaster::castToDateTime($value);
+        }
+
+        if ($className === UuidInterface::class || $className === Uuid::class) {
+            return UuidCaster::castToUuid($value);
+        }
+
+        if (! is_array($value)) {
+            throw CastException::invalidValue($className, $value, 'Expected array for nested DTO');
+        }
+
+        if (! class_exists($className)) {
+            throw CastException::unsupportedType($className);
+        }
+
+        try {
+            return ($this->dtoCaster ?? new DtoCaster($this->registry))->instantiateDto($className, $value);
+        } catch (CastException $e) {
+            throw $e;
+        } catch (Throwable $e) {
+            throw CastException::castFailed($className, $value, $e);
+        }
+    }
+
+    /**
+     * @throws CastException
+     */
+    private function castScalar(mixed $value, string $typeName): mixed
+    {
+        if ($typeName !== 'array-key') {
+            return ScalarCaster::castToType($value, $typeName);
+        }
+
+        if (! is_int($value) && ! is_string($value)) {
+            throw CastException::invalidValue('array-key', $value, 'Expected int or string');
+        }
+
+        return $value;
     }
 }
