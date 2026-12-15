@@ -77,6 +77,32 @@ final class DtoTransformerTest extends TestCase
         $this->assertArrayHasKey('street_name', $homeAddress);
     }
 
+    public function testSnakeCaseKeepsListsWithIntegerKeys(): void
+    {
+        $result = $this->transformer->toSnakeCase([
+            'userIds' => [10, 20],
+            'orderItems' => [['unitPrice' => 5]],
+        ]);
+
+        $this->assertSame(
+            ['user_ids' => [10, 20], 'order_items' => [['unit_price' => 5]]],
+            $result,
+        );
+    }
+
+    public function testCamelCaseKeepsListsWithIntegerKeys(): void
+    {
+        $result = $this->transformer->toCamelCase([
+            'user_ids' => [10, 20],
+            'order_items' => [['unit_price' => 5]],
+        ]);
+
+        $this->assertSame(
+            ['userIds' => [10, 20], 'orderItems' => [['unitPrice' => 5]]],
+            $result,
+        );
+    }
+
     public function testFiltersKeys(): void
     {
         $data = [
@@ -157,7 +183,9 @@ final class DtoTransformerTest extends TestCase
 
         $result = $this->transformer->maskSensitiveData($data, ['password']);
 
-        $this->assertSame('***', $result['user']['password']);
+        $user = $result['user'];
+        $this->assertIsArray($user);
+        $this->assertSame('***', $user['password']);
     }
 
     public function testFlattensArray(): void

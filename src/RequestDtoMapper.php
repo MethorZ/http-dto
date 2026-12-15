@@ -27,6 +27,7 @@ use TypeError;
 use function array_key_exists;
 use function array_merge;
 use function array_values;
+use function explode;
 use function get_debug_type;
 use function in_array;
 use function is_array;
@@ -35,7 +36,7 @@ use function is_finite;
 use function is_float;
 use function json_decode;
 use function preg_match;
-use function str_contains;
+use function strtolower;
 use function trim;
 
 use const JSON_THROW_ON_ERROR;
@@ -165,7 +166,7 @@ final readonly class RequestDtoMapper implements RequestDtoMapperInterface
             // Body already parsed and contains data (form data or upstream middleware)
             $this->assertFiniteNumbers($body);
             $data = array_merge($data, $body);
-        } elseif (str_contains($request->getHeaderLine('Content-Type'), 'application/json')) {
+        } elseif (self::isJsonContentType($request->getHeaderLine('Content-Type'))) {
             // PSR-7 doesn't auto-parse JSON - do it manually if Content-Type is JSON
             $decoded = $this->decodeJsonBody($request);
             $this->assertFiniteNumbers($decoded);
@@ -198,6 +199,18 @@ final readonly class RequestDtoMapper implements RequestDtoMapperInterface
 
         /** @var array<string, mixed> $data */
         return $data;
+    }
+
+    /**
+     * Whether a Content-Type header names a JSON body: "application/json" or an
+     * "application/*+json" type (e.g. application/problem+json), whatever the
+     * case, with or without parameters such as "; charset=utf-8"
+     */
+    private static function isJsonContentType(string $contentType): bool
+    {
+        $mediaType = strtolower(trim(explode(';', $contentType, 2)[0]));
+
+        return preg_match('#^application/(?:[a-z0-9.!\#$&^_-]+\+)?json$#', $mediaType) === 1;
     }
 
     /**

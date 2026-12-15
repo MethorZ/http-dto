@@ -7,6 +7,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [4.1.0] - 2026-12-15
+
+### Fixed
+- `AutoDtoInjectionMiddleware`, `DtoParameterInjectionMiddleware` and `DtoHandlerWrapper` no longer throw a `TypeError` when a handler returns a `ResponseInterface`: it is passed through unchanged, a `JsonSerializableDto` is serialized, and any other return value raises an `UnexpectedValueException`. The three copies of `extractDtoClass()` are now `DtoHandlerInvoker::resolveDtoClass()`, and the handler call is `DtoHandlerInvoker::invoke()` (new internal helper).
+- `JsonResponseFactory::create()` always encodes with `JSON_THROW_ON_ERROR`, also with custom `$encodingOptions`. Before, an encoding error made `json_encode()` return `false`. Public behavior change: custom options that did not include the flag now throw a `JsonException` instead of failing later with a `TypeError`.
+- A 204 response from `JsonResponseFactory::fromDto()` has an empty body and no `Content-Type` header (RFC 9110). `EmptyResponse` is documented accordingly.
+- `SymfonyValidatorAdapter` keeps all violation messages of a property, as the README documents. Before, the last message replaced the earlier ones. Public behavior change: `ValidationException::getErrors()` now returns `array<string, string|list<string>>`; the adapter returns a list per property, custom validators may still pass a string.
+- `RequestDtoMapper` recognizes a JSON request by `Content-Type` case-insensitively, with parameters (`application/json; charset=utf-8`) and with the `+json` suffix (`application/problem+json`). It no longer treats a header that merely contains the text `application/json` (for example `text/plain; format=application/json`) or `application/jsonp` as JSON.
+- A client-controlled collection key is bounded (40 characters) and reduced to `[A-Za-z0-9_.-]` in the client-safe `MappingException` message; the whole parameter path is cut at 100 characters. Before, the key was reflected unbounded.
+- `DtoHandlerAbstractFactory` autowires constructor parameters by name: a built-in or defaulted parameter between services no longer shifts the services onto the wrong parameters, and a defaulted service that the container does not have keeps its default.
+- `DtoTransformer::toSnakeCase()` and `toCamelCase()` no longer throw a `TypeError` for lists (integer keys) inside the array.
+- `RequestDtoMapperMiddleware` no longer catches and rethrows the mapping exceptions.
+- `DtoArrayConversionTrait::fromArray()` documents `InvalidArgumentException` and `ReflectionException` and builds the DTO without `new static`.
+
+### Changed
+- `ext-tokenizer` is a required extension (the collection item type reader uses `PhpToken`).
+- PHPStan runs with `phpstan-strict-rules`. The baseline is gone: its entries for production code were fixed in the code, and the test code has two documented ignores in `phpstan.neon` (undocumented checked exceptions in test methods, and `$this->assertX()` calls).
+- README: the wrapper factory example takes the three real arguments (mapper, `JsonResponseFactory`, error handler), the `::wrap:` route syntax is gone (handlers are wrapped by `DtoHandlerAbstractFactory`), the default error response is documented (HTTP 400, `application/json`, `type`, `title`, `status`, `detail` and an `errors` map of property to messages), the namespace is `MethorZ\`, and Symfony Validator is listed as optional.
+- ADR 001 is marked Accepted and matches the implementation.
+
+### Added
+- Tests for `AutoDtoInjectionMiddleware`, `DtoParameterInjectionMiddleware`, `RequestDtoMapperMiddleware`, `DtoValidationErrorMiddleware`, `AutoJsonResponseMiddleware`, `DtoHandlerAbstractFactory`, `DtoHandlerWrapperFactory`, `DtoHandlerInvoker`, `EmptyResponse`, `JsonResponseFactory`, `CastWith`, `MapRequestTo` and `UuidCaster`.
+
 ## [4.0.0] - 2026-12-14
 
 Major release: it closes security issues in request mapping, and requests that 3.x accepted can now fail mapping. See [UPGRADE.md](UPGRADE.md).
@@ -158,7 +181,8 @@ This is a backwards-compatible feature addition. No breaking changes.
 - Comprehensive test suite
 - Complete documentation with examples
 
-[Unreleased]: https://github.com/methorz/http-dto/compare/v4.0.0...HEAD
+[Unreleased]: https://github.com/methorz/http-dto/compare/v4.1.0...HEAD
+[4.1.0]: https://github.com/methorz/http-dto/releases/tag/v4.1.0
 [4.0.0]: https://github.com/methorz/http-dto/releases/tag/v4.0.0
 [3.0.1]: https://github.com/methorz/http-dto/releases/tag/v3.0.1
 [3.0.0]: https://github.com/methorz/http-dto/releases/tag/v3.0.0

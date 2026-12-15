@@ -72,22 +72,30 @@ final class DtoHandlerAbstractFactory implements AbstractFactoryInterface
         $reflection = new ReflectionClass($requestedName);
         $constructor = $reflection->getConstructor();
 
-        $dependencies = [];
+        // Autowire by parameter name: services are only resolved for class-typed
+        // parameters, built-in or defaulted parameters keep their own value so a
+        // skipped scalar can never shift the services onto the wrong position.
+        $arguments = [];
         if ($constructor !== null) {
             foreach ($constructor->getParameters() as $param) {
                 $type = $param->getType();
 
-                // Only auto-wire typed, non-builtin parameters
-                if ($type instanceof ReflectionNamedType && !$type->isBuiltin()) {
-                    $typeName = $type->getName();
-                    $dependencies[] = $container->get($typeName);
+                if ($param->isVariadic() || !$type instanceof ReflectionNamedType || $type->isBuiltin()) {
+                    continue;
                 }
+
+                $typeName = $type->getName();
+                if ($param->isDefaultValueAvailable() && !$container->has($typeName)) {
+                    continue;
+                }
+
+                $arguments[$param->getName()] = $container->get($typeName);
             }
         }
 
         // Instantiate the handler with auto-wired dependencies
         /** @var DtoHandlerInterface $handler */
-        $handler = new $requestedName(...$dependencies);
+        $handler = new $requestedName(...$arguments);
 
         // Automatically wrap with DtoHandlerWrapper for PSR-15 compliance
         /** @var DtoHandlerWrapperFactory $factory */

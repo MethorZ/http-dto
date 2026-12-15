@@ -1,6 +1,6 @@
 # ADR 001: Caster System Architecture
 
-**Status:** Proposed
+**Status:** Accepted
 **Date:** 2024-11-25
 **Deciders:** Thorsten Merz
 **Context:** Phase 2 of DTO Enhancement Plan
@@ -126,8 +126,8 @@ The current `RequestDtoMapper` only supports basic PHP scalar type casting (stri
    - Supports priority ordering
 
 3. **Built-in Casters**
-   - `ScalarCaster` - string, int, float, bool (current behavior)
-   - `DateTimeCaster` - DateTimeImmutable, Carbon
+   - `ScalarCaster` - string, int, float, bool (strict since 4.0: invalid values throw `CastException`)
+   - `DateTimeCaster` - DateTimeImmutable (ISO-8601 strings and Unix timestamps)
    - `UuidCaster` - Ramsey\Uuid\UuidInterface
    - `DtoCaster` - Nested DTO support
    - `CollectionCaster` - Arrays of typed objects
@@ -144,7 +144,7 @@ The current `RequestDtoMapper` only supports basic PHP scalar type casting (stri
 1. **Attribute-declared caster** (`#[CastWith]`) - highest priority
 2. **Explicitly registered caster** for the specific type
 3. **Auto-detected caster** based on type hint
-4. **Fallback to value as-is** if no caster found
+4. **Fallback to value as-is** if no caster found (untyped and `mixed` parameters)
 
 ## Consequences
 
@@ -196,5 +196,6 @@ The current `RequestDtoMapper` only supports basic PHP scalar type casting (stri
 
 ## Notes
 
-This ADR will be updated as implementation progresses and we discover edge cases or optimization opportunities.
+The decision is implemented (`CasterInterface`, `CasterRegistry`, `#[CastWith]` and the built-in casters
+listed above). Later changes to the casters are recorded in the CHANGELOG.
 

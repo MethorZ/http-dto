@@ -53,9 +53,9 @@ final readonly class ScalarCaster implements CasterInterface
      * passed on: numeric values that are not exact integers ("1.5", "2.0",
      * "1e3", 2.5, values beyond PHP_INT_MAX/PHP_INT_MIN, INF, NAN), null, bool,
      * non-numeric strings, arrays and objects. Passing them on is not safe: the
-     * DTO is built through ReflectionClass::newInstanceArgs(), which coerces in
-     * weak mode (true -> 1), and items of an array<int> collection get no type
-     * check at all.
+     * DTO is built with `new $dtoClass(...)` under strict_types, so a wrong
+     * type is only caught for constructor parameters, and items of an
+     * array<int> collection get no type check at all.
      *
      * Callers handle a nullable parameter before calling this method: null for
      * ?int or int|null stays null.

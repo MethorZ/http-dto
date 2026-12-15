@@ -76,4 +76,27 @@ final class MappingExceptionTest extends TestCase
         $this->assertSame($exception->getMessage(), $exception->getClientMessage());
         $this->assertSame($previous, $exception->getPrevious());
     }
+
+    public function testLongParameterPathIsBoundedInTheClientMessage(): void
+    {
+        $path = str_repeat('items[x].', 40) . 'size';
+        $cast = CastException::forParameter($path, CastException::invalidValue('int', 'x', 'Value is not an integer'));
+        $exception = MappingException::instantiationFailed('App\\Dto\\X', $cast);
+
+        $this->assertLessThanOrEqual(150, strlen($exception->getClientMessage()));
+        $this->assertStringEndsWith('..."', $exception->getClientMessage());
+        $this->assertStringStartsWith(
+            'Invalid value for parameter "$items[x].items[x].',
+            $exception->getClientMessage(),
+        );
+        $this->assertSame($path, $exception->getParameterPath());
+    }
+
+    public function testShortParameterPathIsNotShortened(): void
+    {
+        $cast = CastException::forParameter('size', CastException::invalidValue('int', 'x', 'Value is not an integer'));
+        $exception = MappingException::instantiationFailed('App\\Dto\\X', $cast);
+
+        $this->assertSame('Invalid value for parameter "$size"', $exception->getClientMessage());
+    }
 }

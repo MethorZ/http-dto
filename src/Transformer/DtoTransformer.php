@@ -40,15 +40,15 @@ final readonly class DtoTransformer
      *
      * Recursively transforms nested arrays.
      *
-     * @param array<string, mixed> $data
-     * @return array<string, mixed>
+     * @param array<array-key, mixed> $data
+     * @return array<array-key, mixed>
      */
     public function toSnakeCase(array $data): array
     {
         $result = [];
 
         foreach ($data as $key => $value) {
-            $snakeKey = $this->camelToSnake($key);
+            $snakeKey = is_string($key) ? $this->camelToSnake($key) : $key;
 
             if (is_array($value)) {
                 $result[$snakeKey] = $this->toSnakeCase($value);
@@ -65,15 +65,15 @@ final readonly class DtoTransformer
      *
      * Recursively transforms nested arrays.
      *
-     * @param array<string, mixed> $data
-     * @return array<string, mixed>
+     * @param array<array-key, mixed> $data
+     * @return array<array-key, mixed>
      */
     public function toCamelCase(array $data): array
     {
         $result = [];
 
         foreach ($data as $key => $value) {
-            $camelKey = $this->snakeToCamel($key);
+            $camelKey = is_string($key) ? $this->snakeToCamel($key) : $key;
 
             if (is_array($value)) {
                 $result[$camelKey] = $this->toCamelCase($value);
@@ -145,9 +145,9 @@ final readonly class DtoTransformer
     /**
      * Mask sensitive values in array
      *
-     * @param array<string, mixed> $data
+     * @param array<array-key, mixed> $data
      * @param array<string> $sensitiveKeys
-     * @return array<string, mixed>
+     * @return array<array-key, mixed>
      */
     public function maskSensitiveData(array $data, array $sensitiveKeys, string $mask = '***'): array
     {
@@ -169,15 +169,15 @@ final readonly class DtoTransformer
     /**
      * Flatten nested array with dot notation keys
      *
-     * @param array<string, mixed> $data
-     * @return array<string, mixed>
+     * @param array<array-key, mixed> $data
+     * @return array<array-key, mixed>
      */
     public function flatten(array $data, string $prefix = ''): array
     {
         $result = [];
 
         foreach ($data as $key => $value) {
-            $newKey = $prefix === '' ? $key : $prefix . '.' . $key;
+            $newKey = $prefix === '' ? (string) $key : $prefix . '.' . $key;
 
             if (is_array($value)) {
                 $result = [...$result, ...$this->flatten($value, $newKey)];
@@ -240,10 +240,6 @@ final readonly class DtoTransformer
     {
         $words = explode('_', $input);
         $first = array_shift($words);
-
-        if ($first === null) {
-            return '';
-        }
 
         $rest = array_map('ucfirst', $words);
 

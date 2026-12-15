@@ -31,7 +31,6 @@ final class ValidationExceptionTest extends TestCase
         $exception = ValidationException::fromErrors($errors);
         $retrievedErrors = $exception->getErrors();
 
-        $this->assertIsArray($retrievedErrors);
         $this->assertArrayHasKey('name', $retrievedErrors);
         $this->assertArrayHasKey('username', $retrievedErrors);
         $this->assertSame('Value is required', $retrievedErrors['name']);
@@ -45,7 +44,6 @@ final class ValidationExceptionTest extends TestCase
         $exception = ValidationException::fromErrors($errors);
         $retrievedErrors = $exception->getErrors();
 
-        $this->assertIsArray($retrievedErrors);
         $this->assertEmpty($retrievedErrors);
     }
 

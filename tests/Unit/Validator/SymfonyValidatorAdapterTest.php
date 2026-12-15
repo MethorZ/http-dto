@@ -32,7 +32,7 @@ final class SymfonyValidatorAdapterTest extends TestCase
 
         // Should not throw exception
         $this->adapter->validate($dto);
-        $this->assertTrue(true);
+        $this->expectNotToPerformAssertions();
     }
 
     public function testValidateThrowsExceptionForInvalidObject(): void
@@ -59,6 +59,32 @@ final class SymfonyValidatorAdapterTest extends TestCase
         } catch (ValidationException $e) {
             $errors = $e->getErrors();
             $this->assertNotEmpty($errors);
+        }
+    }
+
+    public function testKeepsEveryViolationMessageOfAProperty(): void
+    {
+        $dto = new class {
+            #[Assert\NotBlank(message: 'Name is required')]
+            #[Assert\Length(min: 3, minMessage: 'Name must be at least 3 characters')]
+            public string $name = '';
+
+            #[Assert\NotBlank(message: 'Description is required')]
+            public string $description = '';
+        };
+
+        try {
+            $this->adapter->validate($dto);
+            $this->fail('Expected ValidationException to be thrown');
+        } catch (ValidationException $e) {
+            $errors = $e->getErrors();
+
+            $this->assertSame(['name', 'description'], array_keys($errors));
+            $this->assertEqualsCanonicalizing(
+                ['Name is required', 'Name must be at least 3 characters'],
+                $errors['name'],
+            );
+            $this->assertSame(['Description is required'], $errors['description']);
         }
     }
 }

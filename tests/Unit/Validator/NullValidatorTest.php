@@ -24,8 +24,8 @@ final class NullValidatorTest extends TestCase
         // Should not throw any exception
         $this->validator->validate($dto);
 
-        // If we get here without exception, test passes
-        $this->assertTrue(true);
+        // Validation must not throw
+        $this->expectNotToPerformAssertions();
     }
 
     public function testValidateAcceptsAnyObject(): void
@@ -42,7 +42,7 @@ final class NullValidatorTest extends TestCase
             $this->validator->validate($object);
         }
 
-        // If we get here without exception, test passes
-        $this->assertTrue(true);
+        // Validation must not throw
+        $this->expectNotToPerformAssertions();
     }
 }

@@ -66,7 +66,6 @@ final class RequestDtoMapperIntegrationTest extends TestCase
         $this->assertSame(ExampleEnum::ACTIVE, $dto->status);
         $this->assertInstanceOf(NestedDto::class, $dto->address);
         $this->assertSame('123 Main St', $dto->address->street);
-        $this->assertIsArray($dto->items);
         $this->assertCount(1, $dto->items);
         $this->assertInstanceOf(NestedDto::class, $dto->items[0]);
         $this->assertSame('456 Elm St', $dto->items[0]->street);

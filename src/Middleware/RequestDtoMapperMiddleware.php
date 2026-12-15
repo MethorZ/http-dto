@@ -47,19 +47,11 @@ final readonly class RequestDtoMapperMiddleware implements MiddlewareInterface
             return $handler->handle($request);
         }
 
-        try {
-            // Map request to DTO
-            $dto = $this->dtoMapper->map($mapToAttribute->dtoClass, $request);
+        // Mapping and validation failures propagate to DtoValidationErrorMiddleware
+        $dto = $this->dtoMapper->map($mapToAttribute->dtoClass, $request);
 
-            // Attach DTO to request
-            $request = $request->withAttribute($mapToAttribute->attributeName, $dto);
-
-            // Continue to handler with DTO attached
-            return $handler->handle($request);
-        } catch (ValidationException | MappingException $e) {
-            // Let the error handler middleware catch these
-            throw $e;
-        }
+        // Continue to handler with the DTO attached
+        return $handler->handle($request->withAttribute($mapToAttribute->attributeName, $dto));
     }
 
     /**
@@ -71,7 +63,7 @@ final readonly class RequestDtoMapperMiddleware implements MiddlewareInterface
             $reflection = new ReflectionClass($handler);
             $attributes = $reflection->getAttributes(MapRequestTo::class);
 
-            if (empty($attributes)) {
+            if ($attributes === []) {
                 return null;
             }
 

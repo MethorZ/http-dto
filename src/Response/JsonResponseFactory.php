@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace MethorZ\Dto\Response;
 
+use InvalidArgumentException;
+use JsonException;
 use Psr\Http\Message\ResponseFactoryInterface;
 use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\StreamFactoryInterface;
@@ -35,6 +37,8 @@ final readonly class JsonResponseFactory
         | JSON_UNESCAPED_SLASHES
         | JSON_THROW_ON_ERROR;
 
+    private const int NO_CONTENT = 204;
+
     public function __construct(
         private ResponseFactoryInterface $responseFactory,
         private StreamFactoryInterface $streamFactory,
@@ -47,7 +51,9 @@ final readonly class JsonResponseFactory
      * @param mixed $data Data to encode as JSON
      * @param int $status HTTP status code
      * @param array<string, string|string[]> $headers Additional headers
-     * @param int $encodingOptions JSON encoding options
+     * @param int $encodingOptions JSON encoding options; JSON_THROW_ON_ERROR is always added
+     * @throws JsonException If $data cannot be encoded
+     * @throws InvalidArgumentException If a header name or value is invalid
      */
     public function create(
         mixed $data,
@@ -55,7 +61,7 @@ final readonly class JsonResponseFactory
         array $headers = [],
         int $encodingOptions = self::DEFAULT_JSON_FLAGS,
     ): ResponseInterface {
-        $json = json_encode($data, $encodingOptions);
+        $json = json_encode($data, $encodingOptions | JSON_THROW_ON_ERROR);
         $body = $this->streamFactory->createStream($json);
 
         $response = $this->responseFactory->createResponse($status)
@@ -71,9 +77,19 @@ final readonly class JsonResponseFactory
 
     /**
      * Create a JSON response from a JsonSerializableDto
+     *
+     * A 204 No Content response has an empty body and no Content-Type (RFC 9110),
+     * whatever the DTO serializes to.
+     *
+     * @throws JsonException If the DTO data cannot be encoded
+     * @throws InvalidArgumentException If the status code is invalid
      */
     public function fromDto(JsonSerializableDto $dto): ResponseInterface
     {
+        if ($dto->getStatusCode() === self::NO_CONTENT) {
+            return $this->responseFactory->createResponse(self::NO_CONTENT);
+        }
+
         return $this->create(
             $dto->jsonSerialize(),
             $dto->getStatusCode(),

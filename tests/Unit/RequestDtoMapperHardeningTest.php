@@ -8,6 +8,7 @@ use LogicException;
 use MethorZ\Dto\Exception\MappingException;
 use MethorZ\Dto\Exception\ValidationException;
 use MethorZ\Dto\RequestDtoMapper;
+use MethorZ\Dto\Tests\Fixtures\CollectionTargetsDto;
 use MethorZ\Dto\Tests\Fixtures\Hardening\ArrayBugCallbackDto;
 use MethorZ\Dto\Tests\Fixtures\Hardening\BrokenDocDto;
 use MethorZ\Dto\Tests\Fixtures\Hardening\DateSubclassDto;
@@ -28,6 +29,7 @@ use Symfony\Component\Validator\Validation;
 use TypeError;
 
 use const INF;
+use const JSON_THROW_ON_ERROR;
 
 /**
  * Client input that must fail mapping, or must not reach the DTO
@@ -247,6 +249,38 @@ final class RequestDtoMapperHardeningTest extends TestCase
         $dto = $this->mapper->map(LooseInputDto::class, $this->jsonRequest('{"route":"north"}'));
 
         $this->assertSame('north', $dto->route);
+    }
+
+    public function testCollectionKeyInTheClientMessageIsBoundedAndSanitized(): void
+    {
+        $key = str_repeat('A', 300) . "\"\n\$<script>";
+        $json = json_encode(['tags' => [$key => ['not a string']]], JSON_THROW_ON_ERROR);
+
+        try {
+            $this->mapper->map(CollectionTargetsDto::class, $this->jsonRequest($json));
+            $this->fail('Expected a MappingException');
+        } catch (MappingException $e) {
+            $message = $e->getClientMessage();
+
+            $this->assertLessThan(100, strlen($message));
+            $this->assertStringStartsWith('Invalid value for parameter "$tags[AAAA', $message);
+            $this->assertStringNotContainsString(str_repeat('A', 100), $message);
+            $this->assertStringNotContainsString('<script>', $message);
+            $this->assertStringNotContainsString("\n", $message);
+        }
+    }
+
+    public function testShortCollectionKeysAreKept(): void
+    {
+        try {
+            $this->mapper->map(
+                CollectionTargetsDto::class,
+                $this->jsonRequest('{"tags":{"color-1":["x"]},"ids":[1]}'),
+            );
+            $this->fail('Expected a MappingException');
+        } catch (MappingException $e) {
+            $this->assertSame('Invalid value for parameter "$tags[color-1]"', $e->getClientMessage());
+        }
     }
 
     private function jsonRequest(string $json): ServerRequestInterface

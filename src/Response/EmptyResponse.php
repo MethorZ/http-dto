@@ -7,7 +7,8 @@ namespace MethorZ\Dto\Response;
 /**
  * Empty Response DTO for DELETE operations
  *
- * Returns HTTP 204 No Content with an empty response body.
+ * Returns HTTP 204 No Content with an empty response body and no Content-Type
+ * (JsonResponseFactory::fromDto() builds it without a body).
  * Commonly used for successful DELETE operations where no response data is needed.
  *
  * Usage:

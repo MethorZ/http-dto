@@ -9,6 +9,8 @@ use MethorZ\Dto\Tests\Fixtures\NestedDto;
 use MethorZ\Dto\Trait\DtoArrayConversionTrait;
 use PHPUnit\Framework\TestCase;
 
+use const JSON_THROW_ON_ERROR;
+
 final class DtoArrayConversionTraitTest extends TestCase
 {
     public function testConvertsSimpleDtoToArray(): void
@@ -25,7 +27,6 @@ final class DtoArrayConversionTraitTest extends TestCase
 
         $array = $dto->toArray();
 
-        $this->assertIsArray($array);
         $this->assertArrayHasKey('id', $array);
         $this->assertArrayHasKey('name', $array);
         $this->assertSame('test-id', $array['id']);
@@ -48,7 +49,6 @@ final class DtoArrayConversionTraitTest extends TestCase
 
         $array = $dto->toArray();
 
-        $this->assertIsArray($array);
         $this->assertArrayHasKey('address', $array);
         $this->assertIsArray($array['address']);
         $this->assertSame('123 Main St', $array['address']['street']);
@@ -76,7 +76,6 @@ final class DtoArrayConversionTraitTest extends TestCase
 
         $array = $dto->toArray();
 
-        $this->assertIsArray($array);
         $this->assertArrayHasKey('addresses', $array);
         $this->assertIsArray($array['addresses']);
         $this->assertCount(2, $array['addresses']);
@@ -100,7 +99,6 @@ final class DtoArrayConversionTraitTest extends TestCase
 
         $array = $dto->toArray();
 
-        $this->assertIsArray($array);
         $this->assertArrayHasKey('createdAt', $array);
         $this->assertIsString($array['createdAt']);
         $this->assertStringContainsString('2024-11-26T10:00:00', $array['createdAt']);
@@ -171,7 +169,7 @@ final class DtoArrayConversionTraitTest extends TestCase
             }
         };
 
-        $json = json_encode($dto);
+        $json = json_encode($dto, JSON_THROW_ON_ERROR);
         $decoded = json_decode($json, true);
 
         $this->assertIsArray($decoded);

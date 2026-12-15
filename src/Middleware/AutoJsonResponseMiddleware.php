@@ -48,6 +48,10 @@ final readonly class AutoJsonResponseMiddleware implements MiddlewareInterface
     ) {
     }
 
+    /**
+     * @throws \InvalidArgumentException
+     * @throws \JsonException
+     */
     public function process(ServerRequestInterface $request, RequestHandlerInterface $handler): ResponseInterface
     {
         $response = $handler->handle($request);

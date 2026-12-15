@@ -11,6 +11,8 @@ use Throwable;
 use TypeError;
 
 use function sprintf;
+use function strlen;
+use function substr;
 
 /**
  * Thrown when a request cannot be mapped to a DTO
@@ -27,6 +29,11 @@ use function sprintf;
 final class MappingException extends RuntimeException
 {
     public const string GENERIC_CLIENT_MESSAGE = 'The request could not be mapped to the expected input';
+
+    /**
+     * Longest parameter path that a client message names; longer paths are cut
+     */
+    private const int MAX_CLIENT_PATH_LENGTH = 100;
 
     private ?string $parameterPath = null;
 
@@ -65,7 +72,7 @@ final class MappingException extends RuntimeException
         $parameterPath = $previous instanceof CastException ? $previous->getParameterPath() : null;
         $message = $parameterPath === null
             ? self::GENERIC_CLIENT_MESSAGE
-            : sprintf('Invalid value for parameter "$%s"', $parameterPath);
+            : sprintf('Invalid value for parameter "$%s"', self::boundedPath($parameterPath));
 
         $exception = new self($message, 0, $previous);
         $exception->parameterPath = $parameterPath;
@@ -73,6 +80,13 @@ final class MappingException extends RuntimeException
         $exception->clientSafe = true;
 
         return $exception;
+    }
+
+    private static function boundedPath(string $path): string
+    {
+        return strlen($path) > self::MAX_CLIENT_PATH_LENGTH
+            ? substr($path, 0, self::MAX_CLIENT_PATH_LENGTH) . '...'
+            : $path;
     }
 
     public static function missingRequiredParameter(string $className, string $parameterName): self

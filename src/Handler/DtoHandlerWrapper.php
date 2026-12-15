@@ -12,12 +12,7 @@ use MethorZ\Dto\Response\JsonSerializableDto;
 use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
 use Psr\Http\Server\RequestHandlerInterface;
-use ReflectionClass;
 use ReflectionException;
-use ReflectionNamedType;
-
-use function count;
-use function sprintf;
 
 /**
  * PSR-15 wrapper for DtoHandlerInterface handlers
@@ -53,20 +48,22 @@ final readonly class DtoHandlerWrapper implements RequestHandlerInterface
 
     /**
      * Handle the request by extracting DTO, validating, and calling the handler
+     *
+     * @throws \InvalidArgumentException
+     * @throws \JsonException
+     * @throws \UnexpectedValueException
      */
     public function handle(ServerRequestInterface $request): ResponseInterface
     {
         try {
             // Extract DTO class from handler's __invoke() type hint
-            $dtoClass = $this->extractDtoClass();
+            $dtoClass = DtoHandlerInvoker::resolveDtoClass($this->dtoHandler);
 
             // Map and validate request → DTO
             $dto = $this->dtoMapper->map($dtoClass, $request);
 
-            // Call handler with validated DTO (use callable invocation)
-            /** @var callable(ServerRequestInterface, object): JsonSerializableDto|ResponseInterface $handler */
-            $handler = $this->dtoHandler;
-            $response = $handler($request, $dto);
+            // Call handler with validated DTO
+            $response = DtoHandlerInvoker::invoke($this->dtoHandler, $request, $dto);
 
             // If handler returned a DTO, serialize it to JSON
             if ($response instanceof JsonSerializableDto) {
@@ -88,63 +85,5 @@ final readonly class DtoHandlerWrapper implements RequestHandlerInterface
                 ),
             );
         }
-    }
-
-    /**
-     * Extract the DTO class from handler's __invoke() method type hint
-     *
-     * Requires the second parameter to have a type hint (the DTO class).
-     *
-     * @return class-string
-     * @throws MappingException If __invoke() method is missing or improperly typed
-     * @throws ReflectionException
-     */
-    private function extractDtoClass(): string
-    {
-        $reflection = new ReflectionClass($this->dtoHandler);
-
-        // Check if __invoke() method exists
-        if (!$reflection->hasMethod('__invoke')) {
-            throw new MappingException(
-                sprintf(
-                    'DtoHandlerInterface implementation %s must provide an __invoke() method',
-                    $this->dtoHandler::class,
-                ),
-            );
-        }
-
-        $invokeMethod = $reflection->getMethod('__invoke');
-        $parameters = $invokeMethod->getParameters();
-
-        // __invoke() must have at least 2 parameters: (ServerRequestInterface $request, DtoClass $dto)
-        if (count($parameters) < 2) {
-            throw new MappingException(
-                sprintf(
-                    '%s::__invoke() must have at least 2 parameters: '
-                    . '(ServerRequestInterface $request, YourDtoType $dto)',
-                    $this->dtoHandler::class,
-                ),
-            );
-        }
-
-        // Get the second parameter (the DTO)
-        $dtoParameter = $parameters[1];
-        $dtoType = $dtoParameter->getType();
-
-        // Require type hint (no fallback to PHPDoc)
-        if (!$dtoType instanceof ReflectionNamedType || $dtoType->isBuiltin()) {
-            $typeName = $dtoType instanceof ReflectionNamedType ? $dtoType->getName() : 'no type';
-
-            throw new MappingException(
-                sprintf(
-                    'The $dto parameter in %s::__invoke() must have a class type hint. Found: %s',
-                    $this->dtoHandler::class,
-                    $typeName,
-                ),
-            );
-        }
-
-        /** @var class-string */
-        return $dtoType->getName();
     }
 }

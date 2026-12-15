@@ -20,7 +20,10 @@ use function enum_exists;
 use function is_array;
 use function is_int;
 use function is_string;
+use function preg_replace;
 use function sprintf;
+use function strlen;
+use function substr;
 
 /**
  * Casts array parameters using their PHPDoc collection type and checks every item
@@ -51,6 +54,11 @@ use function sprintf;
  */
 final readonly class CollectionCaster implements CasterInterface
 {
+    /**
+     * Longest part of a client-supplied collection key that is named in an error
+     */
+    private const int MAX_KEY_LENGTH = 40;
+
     public function __construct(
         private ?CasterRegistry $registry = null,
         private ?DtoCaster $dtoCaster = null,
@@ -142,11 +150,30 @@ final readonly class CollectionCaster implements CasterInterface
 
                 $items[$key] = $this->castValue($itemValue, $item);
             } catch (CastException $e) {
-                throw CastException::forParameter(sprintf('[%s]', $key), $e);
+                throw CastException::forParameter(self::keySegment($key), $e);
             }
         }
 
         return $items;
+    }
+
+    /**
+     * Path segment for an item key, e.g. "[2]" or "[color]"
+     *
+     * The key comes from the client and ends up in the error message that is
+     * shown to the client: cut it and replace everything but letters, digits,
+     * "_", "." and "-", so it cannot make the message long or carry markup,
+     * quotes or control characters.
+     */
+    private static function keySegment(int|string $key): string
+    {
+        if (is_int($key)) {
+            return sprintf('[%d]', $key);
+        }
+
+        $safe = (string) preg_replace('/[^A-Za-z0-9_.\-]/', '?', substr($key, 0, self::MAX_KEY_LENGTH));
+
+        return sprintf('[%s%s]', $safe, strlen($key) > self::MAX_KEY_LENGTH ? '...' : '');
     }
 
     /**

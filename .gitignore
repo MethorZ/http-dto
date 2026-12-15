@@ -7,9 +7,6 @@ composer.lock
 coverage/
 .phpunit.result.cache
 
-# PHPStan
-# phpstan-baseline.neon - keep tracked for CI
-
 # IDE
 .idea/
 .vscode/
@@ -22,3 +19,4 @@ coverage/
 Thumbs.db
 
 dev-local/
+.env

@@ -4,10 +4,13 @@ declare(strict_types=1);
 
 namespace MethorZ\Dto\Tests\Unit\Caster;
 
+use MethorZ\Dto\Caster\Attribute\CastWith;
 use MethorZ\Dto\Caster\CasterInterface;
 use MethorZ\Dto\Caster\CasterRegistry;
 use MethorZ\Dto\Caster\ScalarCaster;
+use MethorZ\Dto\Caster\UuidCaster;
 use PHPUnit\Framework\TestCase;
+use ReflectionFunction;
 use ReflectionParameter;
 
 final class CasterRegistryTest extends TestCase
@@ -19,8 +22,8 @@ final class CasterRegistryTest extends TestCase
 
         $registry->register($caster);
 
-        // If no exception, registration successful
-        $this->assertTrue(true);
+        // Registration must not throw
+        $this->expectNotToPerformAssertions();
     }
 
     public function testCanGetCasterForParameter(): void
@@ -54,8 +57,8 @@ final class CasterRegistryTest extends TestCase
         $registry->register($caster1);
         $registry->register($caster2);
 
-        // If no exception, both registered successfully
-        $this->assertTrue(true);
+        // Registering both must not throw
+        $this->expectNotToPerformAssertions();
     }
 
     public function testReturnsFirstMatchingCaster(): void
@@ -69,6 +72,18 @@ final class CasterRegistryTest extends TestCase
 
         // Should return the scalar caster for string type
         $this->assertInstanceOf(ScalarCaster::class, $result);
+    }
+
+    public function testCastWithAttributeWinsOverRegisteredCasters(): void
+    {
+        $registry = new CasterRegistry();
+        $registry->register(new ScalarCaster());
+
+        // phpcs:ignore SlevomatCodingStandard.Functions.UnusedParameter.UnusedParameter -- Intentional: parameter used for attribute reflection
+        $function = new ReflectionFunction(fn (#[CastWith(UuidCaster::class)] string $id) => null);
+        $parameter = $function->getParameters()[0];
+
+        $this->assertInstanceOf(UuidCaster::class, $registry->resolve($parameter));
     }
 
     private function createParameter(string $type): ReflectionParameter

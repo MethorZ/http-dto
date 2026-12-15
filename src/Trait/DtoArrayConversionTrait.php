@@ -32,7 +32,7 @@ use ReflectionProperty;
  * // Create from array
  * $dto = UserDto::fromArray(['id' => '1', 'name' => 'John', 'email' => 'john@example.com']);
  * ```
- */
+ * */
 trait DtoArrayConversionTrait
 {
     /**
@@ -90,19 +90,19 @@ trait DtoArrayConversionTrait
      *
      * @param array<string, mixed> $data
      * @return static
+     * @throws \InvalidArgumentException If a required constructor parameter is missing
+     * @throws \ReflectionException
      */
     public static function fromArray(array $data): static
     {
-        $reflection = new ReflectionClass(static::class);
-        $constructor = $reflection->getConstructor();
-
-        if ($constructor === null) {
-            return new static();
-        }
+        // Built from the constructor of the concrete class: its signature is read by
+        // reflection, so a subclass constructor that differs is handled as well
+        $class = static::class;
+        $constructor = (new ReflectionClass($class))->getConstructor();
 
         $args = [];
 
-        foreach ($constructor->getParameters() as $parameter) {
+        foreach ($constructor?->getParameters() ?? [] as $parameter) {
             $paramName = $parameter->getName();
 
             if (array_key_exists($paramName, $data)) {
@@ -111,12 +111,14 @@ trait DtoArrayConversionTrait
                 $args[] = $parameter->getDefaultValue();
             } else {
                 throw new \InvalidArgumentException(
-                    sprintf('Missing required parameter "%s" for %s', $paramName, static::class),
+                    sprintf('Missing required parameter "%s" for %s', $paramName, $class),
                 );
             }
         }
 
-        return new static(...$args);
+        // The class is only known at runtime, so the constructor call is made from a
+        // closure of this strict_types file: no weak-mode coercion, unlike newInstanceArgs()
+        return (static fn (string $class, array $args): object => new $class(...$args))($class, $args);
     }
 
     /**

@@ -56,7 +56,7 @@ final class RequestDtoMapperTest extends TestCase
         $request->method('getQueryParams')->willReturn([]);
 
         $this->expectException(MappingException::class);
-        $this->mapper->map('NonExistentClass', $request);
+        $this->mapper->map($this->missingClass(), $request);
     }
 
     public function testRouteParametersAreMappedToDto(): void
@@ -582,5 +582,16 @@ final class RequestDtoMapperTest extends TestCase
         $request->method('getQueryParams')->willReturn([]);
 
         return $request;
+    }
+
+    /**
+     * @return class-string
+     */
+    private function missingClass(): string
+    {
+        /** @var class-string $class */
+        $class = 'Missing\\Dto' . bin2hex(random_bytes(4));
+
+        return $class;
     }
 }

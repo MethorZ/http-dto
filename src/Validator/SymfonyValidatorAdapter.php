@@ -43,10 +43,11 @@ final readonly class SymfonyValidatorAdapter implements ValidatorInterface
         $violations = $this->validator->validate($dto);
 
         if ($violations->count() > 0) {
-            // Convert Symfony violations to framework-agnostic errors array
+            // Convert Symfony violations to framework-agnostic errors array:
+            // property path => every violation message of that property
             $errors = [];
             foreach ($violations as $violation) {
-                $errors[$violation->getPropertyPath()] = (string) $violation->getMessage();
+                $errors[$violation->getPropertyPath()][] = (string) $violation->getMessage();
             }
 
             throw ValidationException::fromErrors($errors);

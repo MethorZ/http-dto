@@ -45,7 +45,6 @@ final class ReflectionCacheTest extends TestCase
         $className = $testClass::class;
         $parameters = $this->cache->getConstructorParameters($className);
 
-        $this->assertIsArray($parameters);
         $this->assertCount(1, $parameters);
         $this->assertSame('param', $parameters[0]->getName());
     }
@@ -54,7 +53,6 @@ final class ReflectionCacheTest extends TestCase
     {
         $parameters = $this->cache->getConstructorParameters(\stdClass::class);
 
-        $this->assertIsArray($parameters);
         $this->assertEmpty($parameters);
     }
 

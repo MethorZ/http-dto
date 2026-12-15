@@ -14,7 +14,7 @@ This package provides **automatic** Data Transfer Object (DTO) handling for PSR-
 
 - 🎯 **Automatically extracting** data from HTTP requests (JSON body, query params, route attributes)
 - 🔄 **Automatically mapping** request data to Request DTOs
-- ✅ **Automatically validating** Request DTOs using Symfony Validator
+- ✅ **Automatically validating** Request DTOs using Symfony Validator (optional)
 - 🚀 **Automatically injecting** validated DTOs as handler parameters
 - 📦 **Automatically serializing** Response DTOs to JSON responses
 
@@ -23,7 +23,7 @@ This package provides **automatic** Data Transfer Object (DTO) handling for PSR-
 ## Installation
 
 ```bash
-composer require methorz/http-dto:^4.0
+composer require methorz/http-dto:^4.1
 ```
 
 Upgrading from 3.x: requests that 3.x accepted can fail mapping in 4.0; see
@@ -97,7 +97,7 @@ final readonly class CreateItemRequest
 Define Response DTOs with `JsonSerializableDto`:
 
 ```php
-use Methorz\Dto\Response\JsonSerializableDto;
+use MethorZ\Dto\Response\JsonSerializableDto;
 
 final readonly class ItemResponse implements JsonSerializableDto
 {
@@ -128,7 +128,7 @@ final readonly class ItemResponse implements JsonSerializableDto
 Implement `DtoHandlerInterface` and use `__invoke()`:
 
 ```php
-use Methorz\Dto\Handler\DtoHandlerInterface;
+use MethorZ\Dto\Handler\DtoHandlerInterface;
 
 final readonly class CreateItemHandler implements DtoHandlerInterface
 {
@@ -153,56 +153,30 @@ final readonly class CreateItemHandler implements DtoHandlerInterface
 
 ## Setup
 
-### 1. Register DtoHandlerWrapperFactory in ConfigProvider
+### 1. Register the ConfigProvider (Mezzio / Laminas)
+
+`ConfigProvider` registers everything: the mapper, the validator (Symfony Validator when
+installed, otherwise no validation), `JsonResponseFactory`, the default `dto.error_handler`,
+`DtoHandlerWrapperFactory` and `DtoHandlerAbstractFactory`.
 
 ```php
-use MethorZ\Dto\Factory\DtoHandlerWrapperFactory;
-use MethorZ\Dto\RequestDtoMapperInterface;
-use MethorZ\Dto\Exception\MappingException;
-use MethorZ\Dto\Exception\ValidationException;
-use Psr\Container\ContainerInterface;
-use Psr\Http\Message\ResponseInterface;
-
-public function getDependencies(): array
-{
-    return [
-        'factories' => [
-            // DTO Handler Wrapper Factory
-            DtoHandlerWrapperFactory::class => function (ContainerInterface $container) {
-                return new DtoHandlerWrapperFactory(
-                    $container->get(RequestDtoMapperInterface::class),
-                    $container->get('dto.error_handler'),
-                );
-            },
-        ],
-        'services' => [
-            // Error handler for DTO validation/mapping failures
-            'dto.error_handler' => function (ValidationException|MappingException $e): ResponseInterface {
-                if ($e instanceof ValidationException) {
-                    return new JsonResponse([
-                        'success' => false,
-                        'errors' => $e->getErrors(),
-                    ], 422);
-                }
-                // getClientMessage() never contains class names or PHP error
-                // text; log $e (with its previous exceptions) for the details.
-                return new JsonResponse([
-                    'success' => false,
-                    'error' => $e->getClientMessage(),
-                ], 400);
-            },
-        ],
-    ];
-}
+$aggregator = new ConfigAggregator([
+    MethorZ\Dto\Integration\Mezzio\ConfigProvider::class,
+    // ... other providers
+]);
 ```
 
-### 2. Wrap Your Handlers in Routes
+`JsonResponseFactory` needs PSR-17 `ResponseFactoryInterface` and `StreamFactoryInterface`
+services in your container.
 
-Use `DtoHandlerWrapperFactory` to wrap your `DtoHandlerInterface` implementations:
+### 2. Use Your Handlers in Routes
+
+`DtoHandlerAbstractFactory` creates every class that implements `DtoHandlerInterface`: it
+autowires the constructor from the container and wraps the handler in a `DtoHandlerWrapper`.
+List the handler class in the route as usual:
 
 ```php
 use Item\Application\Handler\CreateItemHandler;
-use MethorZ\Dto\Factory\DtoHandlerWrapperFactory;
 
 public function getRoutes(): array
 {
@@ -211,11 +185,53 @@ public function getRoutes(): array
             'allowed_methods' => ['POST'],
             'path'            => '/api/v1/items',
             'middleware'      => [
-                DtoHandlerWrapperFactory::class . '::wrap:' . CreateItemHandler::class,
+                CreateItemHandler::class, // wrapped automatically
             ],
         ],
     ];
 }
+```
+
+### Without the Abstract Factory
+
+Other frameworks, or handlers you build yourself, use `DtoHandlerWrapperFactory` directly. It
+takes the mapper, the `JsonResponseFactory` and an error handler (a callable that turns a
+`ValidationException` or `MappingException` into a response):
+
+```php
+use MethorZ\Dto\Factory\DtoHandlerWrapperFactory;
+use MethorZ\Dto\RequestDtoMapperInterface;
+use MethorZ\Dto\Response\JsonResponseFactory;
+use Psr\Container\ContainerInterface;
+
+DtoHandlerWrapperFactory::class => static function (ContainerInterface $container): DtoHandlerWrapperFactory {
+    return new DtoHandlerWrapperFactory(
+        $container->get(RequestDtoMapperInterface::class),
+        $container->get(JsonResponseFactory::class),
+        $container->get('dto.error_handler'),
+    );
+},
+
+// ...then wrap a handler:
+$psr15Handler = $wrapperFactory->wrap(new CreateItemHandler($service));
+```
+
+### Custom Error Handler (optional)
+
+Override `dto.error_handler` to change the error responses. Send
+`getClientMessage()` of a `MappingException`, not `getMessage()`, and log the exception for
+the details:
+
+```php
+'dto.error_handler' => static fn (): callable => static function (
+    ValidationException|MappingException $e,
+): ResponseInterface {
+    if ($e instanceof ValidationException) {
+        return new JsonResponse(['errors' => $e->getErrors()], 422);
+    }
+
+    return new JsonResponse(['error' => $e->getClientMessage()], 400);
+},
 ```
 
 ## Complete Flow
@@ -249,7 +265,7 @@ HTTP Response: 201 Created
 - ✅ **Handler-specific** - Only processes requests to DtoHandlerInterface implementations
 - ✅ **No middleware overhead** - Doesn't process every request in the pipeline
 - ✅ **Cleaner architecture** - Clear separation: middleware for cross-cutting, wrapper for handler-specific
-- ✅ **Easy to use** - Just wrap your handler in routes configuration
+- ✅ **Easy to use** - List the handler class in the route; the abstract factory wraps it
 
 ## Request Data and Type Rules
 
@@ -303,19 +319,29 @@ the client sent to a top-level untyped or `mixed` parameter; every other
 `TypeError` (including values inside nested DTOs, collection items and array
 elements) and every other validator exception propagates unchanged.
 
-The middleware automatically handles validation errors:
+The default `dto.error_handler` answers every mapping and validation failure with HTTP 400,
+`Content-Type: application/json` and a problem-details style body:
 
 ```json
-// HTTP 422 Unprocessable Entity
 {
-    "status": "error",
-    "message": "DTO validation failed",
+    "type": "about:blank",
+    "title": "Validation Failed",
+    "status": 400,
+    "detail": "DTO validation failed",
     "errors": {
         "name": ["Name is required", "Name must be at least 3 characters"],
         "description": ["Description is required"]
     }
 }
 ```
+
+- `title` is `Validation Failed` for a `ValidationException` and `Bad Request` for a
+  `MappingException`.
+- `detail` is the message of the `ValidationException`, or `getClientMessage()` of a
+  `MappingException`.
+- `errors` is only present for validation failures: a map from property path to the list of
+  all its violation messages (`ValidationException::getErrors()` returns a plain string for a
+  property when a custom validator supplies one).
 
 ## Benefits
 
@@ -347,7 +373,9 @@ The middleware automatically handles validation errors:
 - PHP 8.4 (>= 8.4.28), PHP 8.5 (>= 8.5.13) or PHP 8.6
 - PSR-7 (HTTP Message Interface)
 - PSR-15 (HTTP Server Middleware)
-- Symfony Validator
+- `ext-tokenizer` (reads the `use` imports for collection item types)
+- Optional: `symfony/validator` for validation with `SymfonyValidatorAdapter` (without it the Mezzio
+  provider uses `NullValidator`), `laminas/laminas-servicemanager` for the Mezzio integration
 - Mezzio or any PSR-15 compatible framework
 
 ## Related Packages

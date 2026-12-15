@@ -87,7 +87,7 @@ final class CasterRegistry
             ReflectionAttribute::IS_INSTANCEOF,
         );
 
-        if (empty($attributes)) {
+        if ($attributes === []) {
             return null;
         }
 

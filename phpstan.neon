@@ -1,5 +1,5 @@
 includes:
-    - phpstan-baseline.neon
+    - vendor/phpstan/phpstan-strict-rules/rules.neon
 
 parameters:
     level: 9
@@ -31,9 +31,14 @@ parameters:
         - vendor
         - tests/Fixtures
 
-    # Ignore PHPUnit assertion exceptions in tests (expected behavior)
     ignoreErrors:
-        - message: '#Method .+Test::.+ throws checked exception PHPUnit\\Framework\\.+ but it''s missing from the PHPDoc @throws tag#'
+        # A test method fails by throwing and the PHPUnit runner is its only caller, so
+        # the checked exceptions of the code under test and of PHPUnit are not documented
+        - identifier: missingType.checkedException
+          path: tests/*
+        # PHPUnit assertions are called as $this->assertX() by convention; strict-rules
+        # (phpstan-strict-rules) reports each of these calls, about 500 in this suite
+        - identifier: staticMethod.dynamicCall
           path: tests/*
         # Laminas ServiceManager interface uses untyped array, we implement correctly
         - message: '#has parameter \$_options with no value type specified in iterable type array#'
